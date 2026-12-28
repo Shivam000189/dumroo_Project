@@ -265,7 +265,11 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
   await conn.run(`
     CREATE OR REPLACE TEMP TABLE canonical_units AS
     SELECT CODE,
-      CASE WHEN CODE = '4548-4' THEN '%' ELSE arg_max(unit, cnt) END AS canonical_unit
+      CASE
+        WHEN CODE = '4548-4' THEN '%'
+        WHEN CODE = '10834-0' THEN 'g/dL'
+        ELSE arg_max(unit, cnt)
+      END AS canonical_unit
     FROM (
       SELECT trim(CODE) AS CODE, trim(UNITS) AS unit, count(*) AS cnt
       FROM valid_observations_patient
@@ -280,20 +284,14 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
       cu.canonical_unit,
       CASE
         WHEN trim(o.CODE) = '4548-4' THEN trim(o.UNITS)
-        WHEN cu.canonical_unit = 'g/L' AND trim(o.UNITS) = 'g/dL' AND o._num_val IS NOT NULL THEN 'g/L'
+        WHEN trim(o.CODE) = '10834-0' AND trim(o.UNITS) IN ('g/L', 'g/dL') THEN 'g/dL'
         WHEN cu.canonical_unit = 'U/L' AND trim(o.UNITS) = '[iU]/L' THEN 'U/L'
         WHEN trim(o.CODE) = '33914-3' AND cu.canonical_unit = 'mL/min/{1.73_m2}' AND trim(o.UNITS) = 'mL/min' THEN 'mL/min/{1.73_m2}'
         ELSE NULLIF(trim(o.UNITS), '')
       END AS _norm_unit,
-      CASE
-        WHEN cu.canonical_unit = 'g/L' AND trim(o.UNITS) = 'g/dL' AND o._num_val IS NOT NULL THEN o._num_val * 10.0
-        ELSE o._num_val
-      END AS _norm_num_val,
-      CASE
-        WHEN cu.canonical_unit = 'g/L' AND trim(o.UNITS) = 'g/dL' AND o._num_val IS NOT NULL THEN CAST(o._num_val * 10.0 AS VARCHAR)
-        ELSE trim(o.VALUE)
-      END AS _norm_val_str,
-      (cu.canonical_unit = 'g/L' AND trim(o.UNITS) = 'g/dL' AND o._num_val IS NOT NULL) AS _was_converted,
+      o._num_val AS _norm_num_val,
+      trim(o.VALUE) AS _norm_val_str,
+      (trim(o.CODE) = '10834-0' AND trim(o.UNITS) = 'g/L') AS _was_relabelled_gdl,
       (
         (cu.canonical_unit = 'U/L' AND trim(o.UNITS) = '[iU]/L')
         OR (trim(o.CODE) = '33914-3' AND cu.canonical_unit = 'mL/min/{1.73_m2}' AND trim(o.UNITS) = 'mL/min')
@@ -363,16 +361,16 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
     conn,
     `SELECT count(*) AS flaggedStops FROM clean_medications WHERE STOP_DATE_INVALID`
   );
-  const [{ unitConverted }] = await queryAll<{ unitConverted: string }>(
+  const [{ unitRelabelledGdl }] = await queryAll<{ unitRelabelledGdl: string }>(
     conn,
-    `SELECT count(*) AS unitConverted FROM unit_mapped_observations WHERE _was_converted`
+    `SELECT count(*) AS unitRelabelledGdl FROM unit_mapped_observations WHERE _was_relabelled_gdl`
   );
   const [{ unitRenamed }] = await queryAll<{ unitRenamed: string }>(
     conn,
     `SELECT count(*) AS unitRenamed FROM unit_mapped_observations WHERE _was_renamed`
   );
   report.push({ rule: "flagged:invalid_stop_date", table: "medications", affected: Number(flaggedStops) });
-  report.push({ rule: "unit_converted_gdl_to_gl_x10", table: "observations", affected: Number(unitConverted) });
+  report.push({ rule: "unit_relabelled_gl_to_gdl", table: "observations", affected: Number(unitRelabelledGdl) });
   report.push({ rule: "unit_renamed_equivalent", table: "observations", affected: Number(unitRenamed) });
   report.push({ rule: "timestamp_to_date", table: "medications", affected: Number(medDates) });
   report.push({ rule: "timestamp_to_date", table: "observations", affected: Number(obsDates) });

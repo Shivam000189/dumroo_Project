@@ -57,9 +57,9 @@ try {
     `2021-05-01T08:00:00Z,2021-04-01T08:00:00Z,SYNTH_1,PAY_1,ENC_1,860975,Metformin hydrochloride 500 MG Oral Tablet,10,5,1,10,44054006,Diabetes`
   );
 
-  // Unit conversion test: Globulin 10834-0 (canonical g/L, 10 rows in g/L + 1 row in g/dL -> x10)
+  // Globulin 10834-0 relabelling test: g/L and g/dL share the same range -> relabel g/L to g/dL without multiplying by 10
   for (let i = 1; i <= 10; i++) {
-    obsLines.push(`2021-06-01T08:00:00Z,SYNTH_${i},ENC_${i},10834-0,Globulin,30.0,g/L,numeric`);
+    obsLines.push(`2021-06-01T08:00:00Z,SYNTH_${i},ENC_${i},10834-0,Globulin,3.0,g/L,numeric`);
   }
   obsLines.push(`2021-06-01T08:00:00Z,SYNTH_11,ENC_11,10834-0,Globulin,3.2,g/dL,numeric`);
 
@@ -91,13 +91,13 @@ try {
     assert.equal(findRej("observations", "unknown_patient"), 1, "Unknown patient should be rejected");
     const flaggedStops = normReport.find((r) => r.rule === "flagged:invalid_stop_date")?.affected ?? 0;
     assert.equal(flaggedStops, 1, "Bad STOP with valid START should be kept and flagged");
-    const convertedUnits = normReport.find((r) => r.rule === "unit_converted_gdl_to_gl_x10")?.affected ?? 0;
-    assert.equal(convertedUnits, 1, "g/dL row should convert to g/L (x10)");
+    const relabelledUnits = normReport.find((r) => r.rule === "unit_relabelled_gl_to_gdl")?.affected ?? 0;
+    assert.equal(relabelledUnits, 10, "g/L Globulin rows should be relabelled to g/dL");
     const [{ val }] = await queryAll<{ val: number }>(
       db.conn,
-      `SELECT max(numeric_value) AS val FROM private_observations WHERE code = '10834-0' AND units = 'g/L'`
+      `SELECT max(numeric_value) AS val FROM private_observations WHERE code = '10834-0' AND units = 'g/dL'`
     );
-    assert.ok(Math.abs(val - 32.0) < 0.001, "3.2 g/dL must convert to 32.0 g/L");
+    assert.ok(Math.abs(val - 3.2) < 0.001, "Globulin values must remain unchanged (not multiplied by 10)");
   } finally {
     closeDb(db);
   }
@@ -117,6 +117,15 @@ try {
     assert.equal(okRes.status, 200, "Cohort >= 10 should succeed");
     const okBody = (await okRes.json()) as { count: number };
     assert.equal(okBody.count, 12);
+
+    // /api/rejected must suppress counts < 10
+    const rejRes = await fetch(`http://localhost:${port}/api/rejected`);
+    assert.equal(rejRes.status, 200);
+    const rejBody = (await rejRes.json()) as { summary: Array<{ count: number | string }> };
+    assert.ok(rejBody.summary.length > 0);
+    for (const row of rejBody.summary) {
+      assert.equal(row.count, "<10 (suppressed)", "/api/rejected must hide counts under 10");
+    }
   } finally {
     server.close();
     app.locals.closeDb();

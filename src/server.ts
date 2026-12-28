@@ -78,12 +78,21 @@ export async function createApp(dbPath = "clinical.duckdb") {
   });
 
   app.get("/api/rejected", async (_req, res) => {
-    const rows = await queryAll(
+    const rows = await queryAll<{ phase: string; table_name: string; reason: string; count: string }>(
       conn,
       `SELECT phase, table_name, reason, count(*) AS count
        FROM rejected_rows GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`
     );
-    res.json({ summary: rows });
+    const summary = rows.map((r) => {
+      const n = Number(r.count);
+      return {
+        phase: r.phase,
+        table_name: r.table_name,
+        reason: r.reason,
+        count: n < MIN_COUNT ? `<${MIN_COUNT} (suppressed)` : n,
+      };
+    });
+    res.json({ summary });
   });
 
   app.get("/api/receipt", async (_req, res) => {
