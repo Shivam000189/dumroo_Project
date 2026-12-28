@@ -8,24 +8,22 @@
 - **What:** `src/ingest.ts` + `src/db.ts` load all 4 CSVs with `_row_num`, validate required fields, and log rejected rows to `rejected_rows (phase, table_name, row_num, reason)` without storing raw PHI.
 
 ## Phase 3: Normalization
-- **What:** `src/normalize.ts` standardizes dates to `YYYY-MM-DD`, simplifies `medications.DESCRIPTION` to `GENERIC_NAME` (`327,499` rows), deduplicates `1,249` exact repeats in `observations`, keeps `70` `medications` rows with valid `START` and `STOP < START` by setting `STOP_DATE = NULL` and `STOP_DATE_INVALID = TRUE` (`0` of those 70 are metformin; research answer is `66` with or without them), requires `%` for HbA1c (`4548-4`), normalizes `[iU]/L` -> `U/L` (`30` rows), and keeps other valid less-common units (`33914-3` `mL/min`: `14,640`; `10834-0` `g/dL`: `10`).
+- **What:** `src/normalize.ts` standardizes dates to `YYYY-MM-DD`, simplifies `medications.DESCRIPTION` to `GENERIC_NAME` (`327,499` rows), deduplicates `1,249` exact repeats in `observations`, and keeps `70` `medications` rows with valid `START` and `STOP < START` by setting `STOP_DATE = NULL` and `STOP_DATE_INVALID = TRUE` (`0` of those 70 are metformin; research answer is `66` with or without them).
+- **One Unit per LOINC Code:** Prints multi-unit LOINC codes and value ranges (`10834-0`, `1742-6`, `1920-8`, `33914-3`, `6768-6`), requires `%` for HbA1c (`4548-4`), converts `g/dL` to `g/L` (`×10`, `10` rows on `10834-0`), renames range-supported equivalent labels (`[iU]/L` -> `U/L` and `mL/min` -> `mL/min/{1.73_m2}`, `14,670` rows), quarantines any other mismatch (`invalid_unit`), and asserts 0 LOINC codes have `> 1` unit in `clean_observations`.
 
 ## Phase 4: Research Query (Two Independent Ways)
-- **What:** `src/research.ts` computes the cohort count via DuckDB SQL on `clean_*` tables and via an independent streaming raw CSV reader (`node:fs` + `readline`) in TypeScript that shares no ingestion/cleaning code with the SQL path. Both return `66` (`Match: true`) on `coherent-clinical-data-csv` (0 difference because all metformin, diabetes, and `%` HbA1c rows in the dataset pass ingestion/normalization cleanly).
+- **What:** `src/research.ts` computes the cohort count via DuckDB SQL on `clean_*` tables and via an independent streaming raw-CSV reader (`node:fs` + `readline`) sharing no cleaning code. Both return `66` (`Match: true`).
 
 ## Phase 5 & 8: Privacy, Key File & Date Shifting
-- **What:** `src/privacy.ts` generates a random 32-byte hex salt into a gitignored `.key` file (`<dbPath>.key`) on first run and reuses it (unless `PSEUDONYM_SALT` is set). Uses it for both `patient_id` (`P_<16-hex>`) and per-patient `shift_days` (`[-180, +180]`), after computing `is_adult_at_first_metformin`. Drops all direct/indirect identifiers and `ENCOUNTER`/`PAYER`.
+- **What:** `src/privacy.ts` generates a random 32-byte hex salt into a gitignored `.key` file (`<dbPath>.key`) on first run and reuses it (unless `PSEUDONYM_SALT` is set). Uses it for both `patient_id` (`P_<16-hex>`) and per-patient `shift_days` (`[-180, +180]`), after computing `is_adult_at_first_metformin`. Removes direct identifiers (`Id`, `SSN`, `DRIVERS`, `PASSPORT`, names, `ADDRESS`, `ZIP`, `LAT`, `LON`, `BIRTHPLACE`) and `ENCOUNTER`/`PAYER`, while `gender`, `race`, `ethnicity`, `marital`, and shifted `birth_date`/`death_date` remain in `private_patients`.
 
-## Phase 6 & 8: Query API & Differencing Guard
-- **What:** `src/server.ts` serves aggregate counts (`>= 10`) and an accessible HTML console on `/`. Refuses `< 10` cohorts with HTTP `403` without revealing the real count, and persists answered cohorts in `query_history` in DuckDB to block subset differencing (`< 10` patient difference) even across server restarts.
+## Phase 6 & 8: Query API, Receipt & Differencing Guard
+- **What:** `src/server.ts` serves aggregate counts (`>= 10`), `GET /api/receipt`, and an accessible HTML console on `/`. Refuses `< 10` cohorts with HTTP `403` without revealing the real count, and persists answered cohorts in `query_history` in DuckDB to block subset differencing (`< 10` patient difference) across server restarts.
 
-## Phase 7: Bad-Input & Privacy Tests
-- **What:** `npm test` (`src/test-bad-inputs.ts`) runs 6 automated checks on synthetic temp CSVs: wrong HbA1c unit, impossible date, unknown patient, bad `STOP` with valid `START` (kept & flagged), small-cohort `403` without count leak, and differencing-guard `403` without count leak.
-
-## Phase 9 & 10: One-Command Pipeline & Docs
-- **What:** `src/pipeline.ts` (`npm run pipeline -- --data <folder> [--serve]`) runs all stages end-to-end and verifies post-shift `private_*` matches `66`. `WRITEUP.md` and `DEMO_SCRIPT.md` document the design, limits, and demo flow.
+## Phase 7: Bad-Input & Edge-Case Tests
+- **What:** `npm test` runs `src/test-bad-inputs.ts` (6 checks: wrong HbA1c unit, `g/dL -> g/L` ×10 conversion, impossible date, unknown patient, bad `STOP` kept & flagged, small-cohort `403` without count leak, and differencing `403` across restart without count leak) and `src/test-edge-cases.ts` (full pipeline on a second synthetic folder with no metformin, duplicates, bad dates, blanks, age exactly 18, HbA1c exactly 5.7, HbA1c on same day as first metformin, and `< 10` receipt suppression).
 
 ### Likely Interview Questions
-1. **Why not hardcode a default salt?** — A hardcoded default in public source code lets anyone recompute the pseudonym hashes; generating a random `.key` file on first run keeps the salt out of git while preserving stability across runs.
-2. **Why keep medications with `STOP < START` instead of dropping them?** — Their `START_DATE` is valid, so dropping them would silently erase real prescriptions; flagging `STOP_DATE_INVALID = TRUE` preserves the prescription while marking the stop date unreliable.
+1. **Why not claim all indirect identifiers are removed?** — `gender`, `race`, `ethnicity`, `marital`, and shifted `birth_date`/`death_date` remain in `private_patients`, so privacy relies on pseudonymization + date shifting + the Query API's `>= 10` aggregation threshold and differencing guard.
+2. **Why rename `[iU]/L` to `U/L` and `mL/min` to `mL/min/{1.73_m2}`?** — Both pairs are equivalent units and their observed value ranges in the dataset support equivalence (`6768-6`: `32.4..104.6` inside `20..140`; `33914-3`: `4..160.5` inside `1..161`; `1742-6`/`1920-8` `[iU]/L` rows are elevated ALT/AST >100).
 3. **What are the limits of your differencing guard?** — It persists across restarts in `query_history`, but only catches one cohort contained in another; it cannot catch 3+ query non-subset compositions or external-data linking.
