@@ -103,3 +103,13 @@
 ### Likely Interview Questions (Phase 8)
 1. **Why decide adult status *before* shifting dates?**
    - Adding/subtracting days across leap years can shift `birth_date + 18 years` by 1 day relative to `first_metformin_date`. Computing `is_adult_at_first_metformin` before shifting guarantees the research answer is invariant.
+
+## Phase 9: One-Command Pipeline & Fresh Run
+- **What we built:**
+  - `src/pipeline.ts` (`npm run pipeline -- --data <folder> [--serve]`) running ingestion, normalization, SQL+TS research verification, pseudonymization + date shifting, and post-shift verification in one command.
+  - Updated `README.md` with setup and usage instructions.
+- **Verified Fresh Run:** Deleted `clinical.duckdb` and ran `npm run pipeline -- --data D:\shivam\projects\dumero_project\coherent-clinical-data-csv`: completed in 39s with `SQL=66`, `TS=66`, `Post-shift private_* verification: 66`.
+
+### Likely Interview Questions (Phase 9)
+1. **How would you run this on a brand-new dataset folder from the judges?**
+   - `npm run pipeline -- --data <new-folder> --serve` — no patient IDs, paths, or answers are hardcoded.

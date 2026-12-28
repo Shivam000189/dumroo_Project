@@ -66,3 +66,11 @@
   - `abs(hash(...)) % 361 - 180` threw a DuckDB `UINT64` underflow error when the modulo result was `< 180`.
 - **What I changed or rejected:**
   - Cast `hash(...) % 361` to `INTEGER` before subtracting `180`, and re-ran `npm test` (5/5 passed) and `npm run privacy`.
+
+## Phase 9: One-Command Pipeline & Fresh Run
+- **What AI was used for:**
+  - Writing `src/pipeline.ts` and updating `README.md` with setup and single-command run instructions.
+- **What AI got wrong / gaps found:**
+  - None; fresh run from deleted `clinical.duckdb` passed end-to-end.
+- **What I changed or rejected:**
+  - Added post-shift verification against `private_*` inside `src/pipeline.ts` so every run proves date shifting preserved the research answer.
