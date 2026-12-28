@@ -26,3 +26,11 @@
   - Initial inline PowerShell `tsx -e` check failed due to PowerShell quote escaping; skipped inline eval and ran the TypeScript module directly.
 - **What I changed or rejected:**
   - Pinned HbA1c (`4548-4`) explicitly to `%` and enforced `STOP_DATE >= START_DATE` instead of silently keeping inverted medication intervals.
+
+## Phase 4: Research Query
+- **What AI was used for:**
+  - Implementing `src/research.ts` with both a DuckDB SQL query and an independent TypeScript `Map`/`Set` verification.
+- **What AI got wrong / gaps found:**
+  - None; both implementations agreed (`66`) on the first run.
+- **What I changed or rejected:**
+  - Used exact calendar birthday comparison (`BIRTHDATE + INTERVAL 18 YEAR`) rather than year-subtraction.

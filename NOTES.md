@@ -46,3 +46,14 @@
 ### Likely Interview Questions (Phase 3)
 1. **Why did you extract `substr(col, 1, 10)` instead of converting UTC timestamps to local timezone?**
    - The problem spec explicitly says: *"Use the calendar dates as written in the files."* Extracting the `YYYY-MM-DD` prefix avoids shifting dates across midnight due to timezone offsets.
+
+## Phase 4: Research Query (Two Independent Ways)
+- **What we built (`src/research.ts`):**
+  - Answers: *"How many patients aged 18 or over when they started metformin, with type 2 diabetes, had at least one HbA1c above 5.7% after their first metformin date?"*
+  - **Way 1 (SQL):** DuckDB CTEs joining `clean_patients`, `clean_conditions` (`CODE = '44054006'`), `clean_medications` (`GENERIC_NAME LIKE '%metformin%'`), and `clean_observations` (`CODE = '4548-4'`, `UNITS = '%'`, `NUMERIC_VALUE > 5.7`, `OBS_DATE > first_met_date`), with calendar age `first_met_date >= BIRTHDATE + INTERVAL 18 YEAR`.
+  - **Way 2 (TypeScript):** Loads minimal columns into JS `Map`/`Set` structures and computes the answer imperatively using an explicit `(year, month, day)` age-18 check, asserting `sqlCount === tsCount`.
+- **Verified Result:** `SQL count: 66`, `TS count: 66`, `Match: true`.
+
+### Likely Interview Questions (Phase 4)
+1. **Why check `first_met_date >= BIRTHDATE + INTERVAL 18 YEAR` instead of `date_diff('year', BIRTHDATE, first_met_date) >= 18`?**
+   - `date_diff('year', ...)` only subtracts calendar years, so someone born in December 2000 would look 18 in January 2018. Adding `INTERVAL 18 YEAR` checks the exact 18th birthday.

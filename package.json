@@ -5,7 +5,9 @@
   "scripts": {
     "profile": "tsx src/profile.ts",
     "ingest": "tsx src/ingest.ts",
-    "normalize": "tsx src/normalize.ts"
+    "normalize": "tsx src/normalize.ts",
+    "research": "tsx src/research.ts",
+    "privacy": "tsx src/privacy.ts"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.2"
