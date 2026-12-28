@@ -32,3 +32,17 @@
 ### Likely Interview Questions (Phase 2)
 1. **Why keep `rejected_rows` with only `(phase, table_name, row_num, reason)` instead of storing the full raw row in logs?**
    - Logging raw row text to stdout or files risks leaking patient names, SSNs, or addresses. Storing `table_name + row_num + reason` lets us audit *which* row failed and *why* without exposing PHI.
+
+## Phase 3: Normalization
+- **What we built (`src/normalize.ts`):**
+  - **One date format (`YYYY-MM-DD`):** Converted `BIRTHDATE`, `DEATHDATE`, `START`, `STOP`, `DATE` to SQL `DATE` using `substr(trim(col), 1, 10)` (preserving calendar dates as written in the files, per PDF) and rejected impossible dates or `STOP < START`.
+  - **Generic drug names:** Normalized `medications.DESCRIPTION` into `GENERIC_NAME` by stripping leading duration/volume prefixes, trailing strengths/forms, and salt suffixes.
+  - **One unit per lab test:** Pinned HbA1c (`4548-4`) to `%` and enforced the modal non-blank unit per LOINC `CODE`, rejecting mismatched units as `invalid_unit`.
+  - **Duplicates, blanks, unknown patients:** Deduplicated all 4 tables (`exact_duplicate`), converted optional blank strings to `NULL`, and rejected clinical rows with no matching patient (`unknown_patient`).
+- **Verified Rule Counts:**
+  - `observations`: 1,249 `exact_duplicate` rejected; 14,680 `invalid_unit` rejected; 1,464,480 timestamps normalized to `DATE`.
+  - `medications`: 70 `invalid_date` rejected (`STOP < START`); 371,140 timestamps normalized to `DATE`; 327,429 `DESCRIPTION` values simplified to `GENERIC_NAME`.
+
+### Likely Interview Questions (Phase 3)
+1. **Why did you extract `substr(col, 1, 10)` instead of converting UTC timestamps to local timezone?**
+   - The problem spec explicitly says: *"Use the calendar dates as written in the files."* Extracting the `YYYY-MM-DD` prefix avoids shifting dates across midnight due to timezone offsets.

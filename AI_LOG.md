@@ -18,3 +18,11 @@
   - None yet; structural checks verified on the full dataset.
 - **What I changed or rejected:**
   - Avoided storing raw CSV row values in `rejected_rows` or printing them to stdout to prevent accidental PHI leakage.
+
+## Phase 3: Normalization
+- **What AI was used for:**
+  - Writing `src/normalize.ts` for date standardization, generic drug name extraction, canonical lab units, deduplication, and unknown-patient checks.
+- **What AI got wrong / gaps found:**
+  - Initial inline PowerShell `tsx -e` check failed due to PowerShell quote escaping; skipped inline eval and ran the TypeScript module directly.
+- **What I changed or rejected:**
+  - Pinned HbA1c (`4548-4`) explicitly to `%` and enforced `STOP_DATE >= START_DATE` instead of silently keeping inverted medication intervals.

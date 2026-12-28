@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "profile": "tsx src/profile.ts",
-    "ingest": "tsx src/ingest.ts"
+    "ingest": "tsx src/ingest.ts",
+    "normalize": "tsx src/normalize.ts"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.2"
