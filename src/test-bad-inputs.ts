@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeDb, openDb, queryAll } from "./db.js";
@@ -47,8 +47,15 @@ try {
   // Bad Input 3: Record for an unknown patient
   obsLines.push(`2021-06-01T08:00:00Z,UNKNOWN_PAT_999,ENC_X,4548-4,Hemoglobin A1c,7.2,%,numeric`);
 
-  // Rare condition affecting only 1 patient (for Bad Input 4: singling-out query)
-  condLines.push(`2022-01-01,,SYNTH_1,ENC_1,RARE_001,Rare Condition`);
+  // Rare condition affecting 7 patients (for Bad Input 4: singling-out query & no-count-leak check)
+  for (let i = 1; i <= 7; i++) {
+    condLines.push(`2022-01-01,,SYNTH_${i},ENC_${i},RARE_001,Rare Condition`);
+  }
+
+  // Bad Input 5: Medication with valid START and bad STOP (< START) should be kept & flagged
+  medLines.push(
+    `2021-05-01T08:00:00Z,2021-04-01T08:00:00Z,SYNTH_1,PAY_1,ENC_1,860975,Metformin hydrochloride 500 MG Oral Tablet,10,5,1,10,44054006,Diabetes`
+  );
 
   writeFileSync(join(tmpDir, "patients.csv"), patientLines.join("\n"));
   writeFileSync(join(tmpDir, "conditions.csv"), condLines.join("\n"));
@@ -56,8 +63,13 @@ try {
   writeFileSync(join(tmpDir, "observations.csv"), obsLines.join("\n"));
 
   await ingest(tmpDir, dbPath);
-  await normalize(dbPath);
-  await pseudonymize(dbPath);
+  const normReport = await normalize(dbPath);
+  const priv1 = await pseudonymize(dbPath);
+  assert.ok(existsSync(`${dbPath}.key`), "Random .key salt file must be created on first run");
+  const keyBefore = readFileSync(`${dbPath}.key`, "utf8");
+  const priv2 = await pseudonymize(dbPath);
+  assert.equal(readFileSync(`${dbPath}.key`, "utf8"), keyBefore, "Existing .key salt must be reused");
+  assert.equal(priv1.saltSource, priv2.saltSource);
 
   const db = await openDb(dbPath);
   try {
@@ -71,19 +83,22 @@ try {
     assert.equal(findRej("observations", "invalid_unit"), 1, "Wrong-unit HbA1c should be rejected");
     assert.equal(findRej("conditions", "invalid_date"), 1, "Impossible date should be rejected");
     assert.equal(findRej("observations", "unknown_patient"), 1, "Unknown patient should be rejected");
+    const flaggedStops = normReport.find((r) => r.rule === "flagged:invalid_stop_date")?.affected ?? 0;
+    assert.equal(flaggedStops, 1, "Bad STOP with valid START should be kept and flagged");
   } finally {
     closeDb(db);
   }
 
-  // Bad Input 4: Query built to single out one patient (count = 1 < 10 -> HTTP 403)
+  // Bad Input 4: Query built to single out < 10 patients (count = 7 -> HTTP 403, must NOT leak 7)
   const app = await createApp(dbPath);
   const server = app.listen(0);
   try {
     const { port } = server.address() as { port: number };
     const rareRes = await fetch(`http://localhost:${port}/api/count/condition?code=RARE_001`);
-    assert.equal(rareRes.status, 403, "Single-patient query must be refused with 403");
-    const rareBody = (await rareRes.json()) as { suppressed?: boolean };
+    assert.equal(rareRes.status, 403, "Small-cohort query must be refused with 403");
+    const rareBody = (await rareRes.json()) as { error: string; suppressed?: boolean };
     assert.equal(rareBody.suppressed, true);
+    assert.ok(!JSON.stringify(rareBody).includes("7"), "403 refusal must never leak the real count");
 
     const okRes = await fetch(`http://localhost:${port}/api/count/condition?code=44054006`);
     assert.equal(okRes.status, 200, "Cohort >= 10 should succeed");
@@ -93,19 +108,21 @@ try {
     // Differencing attack: 11 metformin patients vs 12 diabetes patients -> diff = 1 < 10
     const diffRes = await fetch(`http://localhost:${port}/api/count/drug?name=metformin`);
     assert.equal(diffRes.status, 403, "Differencing query (<10 diff) must be refused");
-    const diffBody = (await diffRes.json()) as { differencingBlocked?: boolean };
+    const diffBody = (await diffRes.json()) as { error: string; differencingBlocked?: boolean };
     assert.equal(diffBody.differencingBlocked, true);
+    assert.ok(!JSON.stringify(diffBody).includes("11"), "Differencing 403 must never leak the real count");
   } finally {
     server.close();
     app.locals.closeDb();
   }
 
-  console.log("=== Phase 7 & 8: Bad-Input & Differencing Tests Passed (5/5) ===");
+  console.log("=== Bad-Input, Salt-Key & Privacy Tests Passed (6/6) ===");
   console.log("  1. Lab result in wrong unit (mmol/mol) -> rejected (invalid_unit)");
   console.log("  2. Impossible date (2021-02-30)        -> rejected (invalid_date)");
   console.log("  3. Unknown patient (UNKNOWN_PAT_999)   -> rejected (unknown_patient)");
-  console.log("  4. Single-patient query (count=1 < 10) -> refused  (HTTP 403)");
-  console.log("  5. Differencing query (12 vs 11 = 1)   -> refused  (HTTP 403)");
+  console.log("  4. Bad STOP with valid START           -> kept & flagged (STOP_DATE_INVALID)");
+  console.log("  5. Small-cohort query (7 < 10)         -> 403 without leaking count");
+  console.log("  6. Differencing query (12 vs 11)       -> 403 without leaking count");
 } finally {
   rmSync(tmpDir, { recursive: true, force: true });
 }

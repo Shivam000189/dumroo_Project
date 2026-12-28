@@ -30,7 +30,7 @@ function suppressOrSend(
   const count = cohort.size;
   if (count < MIN_COUNT) {
     return res.status(403).json({
-      error: `Refused: count (${count}) is under the privacy threshold of ${MIN_COUNT}.`,
+      error: `Refused: cohort size is under the privacy threshold of ${MIN_COUNT}.`,
       suppressed: true,
       threshold: MIN_COUNT,
     });

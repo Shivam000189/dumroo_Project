@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { closeDb, openDb, queryAll, quote } from "./db.js";
 
@@ -24,11 +26,25 @@ const FORBIDDEN_COLUMNS = new Set([
   "birthplace",
 ]);
 
+function getOrCreateSalt(dbPath: string): { salt: string; source: string } {
+  if (process.env.PSEUDONYM_SALT) {
+    return { salt: process.env.PSEUDONYM_SALT, source: "env:PSEUDONYM_SALT" };
+  }
+  const keyFile = `${dbPath}.key`;
+  if (existsSync(keyFile)) {
+    const existing = readFileSync(keyFile, "utf8").trim();
+    if (existing.length > 0) return { salt: existing, source: keyFile };
+  }
+  const generated = randomBytes(32).toString("hex");
+  writeFileSync(keyFile, `${generated}\n`, { encoding: "utf8", mode: 0o600 });
+  return { salt: generated, source: keyFile };
+}
+
 export async function pseudonymize(dbPath = "clinical.duckdb") {
   const db = await openDb(dbPath);
   const { conn } = db;
   try {
-  const salt = process.env.PSEUDONYM_SALT ?? "mini-clinical-platform-v1";
+  const { salt, source: saltSource } = getOrCreateSalt(dbPath);
   const pseudoExpr = (col: string) =>
     `'P_' || substr(sha256(concat(${quote(salt)}, ':', ${col})), 1, 16)`;
 
@@ -118,7 +134,7 @@ export async function pseudonymize(dbPath = "clinical.duckdb") {
 
   return {
     patients: Number(pseudoPatients),
-    saltSource: process.env.PSEUDONYM_SALT ? "env:PSEUDONYM_SALT" : "default-v1",
+    saltSource,
   };
   } finally {
     closeDb(db);

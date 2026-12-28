@@ -171,14 +171,20 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
     INSERT INTO rejected_rows
     SELECT 'normalize', 'medications', _row_num, 'invalid_date'
     FROM valid_medications
-    WHERE _start_dt IS NULL
-       OR (NULLIF(trim(STOP), '') IS NOT NULL AND _stop_dt IS NULL)
-       OR (_stop_dt IS NOT NULL AND _stop_dt < _start_dt);
+    WHERE _start_dt IS NULL;
 
     CREATE OR REPLACE TABLE clean_medications AS
     SELECT
       _start_dt AS START_DATE,
-      _stop_dt AS STOP_DATE,
+      CASE
+        WHEN NULLIF(trim(STOP), '') IS NULL THEN NULL
+        WHEN _stop_dt IS NULL OR _stop_dt < _start_dt THEN NULL
+        ELSE _stop_dt
+      END AS STOP_DATE,
+      (
+        NULLIF(trim(STOP), '') IS NOT NULL
+        AND (_stop_dt IS NULL OR _stop_dt < _start_dt)
+      ) AS STOP_DATE_INVALID,
       trim(PATIENT) AS PATIENT,
       NULLIF(trim(ENCOUNTER), '') AS ENCOUNTER,
       trim(CODE) AS CODE,
@@ -187,9 +193,7 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
       NULLIF(trim(REASONCODE), '') AS REASONCODE,
       NULLIF(trim(REASONDESCRIPTION), '') AS REASONDESCRIPTION
     FROM valid_medications
-    WHERE _start_dt IS NOT NULL
-      AND NOT (NULLIF(trim(STOP), '') IS NOT NULL AND _stop_dt IS NULL)
-      AND NOT (_stop_dt IS NOT NULL AND _stop_dt < _start_dt);
+    WHERE _start_dt IS NOT NULL;
   `);
 
   // 4. Observations: deduplicate, unknown patient, timestamp -> YYYY-MM-DD, canonical unit per lab, numeric check
@@ -226,27 +230,13 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
     FROM valid_observations_patient
     WHERE _obs_dt IS NOT NULL AND lower(trim(TYPE)) = 'numeric' AND _num_val IS NULL;
 
-    CREATE OR REPLACE TEMP TABLE canonical_units AS
-    SELECT CODE,
-      CASE WHEN CODE = '4548-4' THEN '%' ELSE arg_max(unit, cnt) END AS canonical_unit
-    FROM (
-      SELECT trim(CODE) AS CODE, trim(UNITS) AS unit, count(*) AS cnt
-      FROM valid_observations_patient
-      WHERE NULLIF(trim(UNITS), '') IS NOT NULL
-      GROUP BY 1, 2
-    )
-    GROUP BY CODE;
-
     INSERT INTO rejected_rows
     SELECT 'normalize', 'observations', o._row_num, 'invalid_unit'
     FROM valid_observations_patient o
-    LEFT JOIN canonical_units cu ON cu.CODE = trim(o.CODE)
     WHERE o._obs_dt IS NOT NULL
       AND NOT (lower(trim(o.TYPE)) = 'numeric' AND o._num_val IS NULL)
-      AND (
-        (trim(o.CODE) = '4548-4' AND NULLIF(trim(o.UNITS), '') IS DISTINCT FROM '%')
-        OR (cu.canonical_unit IS NOT NULL AND NULLIF(trim(o.UNITS), '') IS NOT NULL AND trim(o.UNITS) <> cu.canonical_unit)
-      );
+      AND trim(o.CODE) = '4548-4'
+      AND NULLIF(trim(o.UNITS), '') IS DISTINCT FROM '%';
 
     CREATE OR REPLACE TABLE clean_observations AS
     SELECT
@@ -257,16 +247,15 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
       trim(o.DESCRIPTION) AS DESCRIPTION,
       trim(o.VALUE) AS VALUE,
       o._num_val AS NUMERIC_VALUE,
-      NULLIF(trim(o.UNITS), '') AS UNITS,
+      CASE
+        WHEN NULLIF(trim(o.UNITS), '') = '[iU]/L' THEN 'U/L'
+        ELSE NULLIF(trim(o.UNITS), '')
+      END AS UNITS,
       lower(trim(o.TYPE)) AS TYPE
     FROM valid_observations_patient o
-    LEFT JOIN canonical_units cu ON cu.CODE = trim(o.CODE)
     WHERE o._obs_dt IS NOT NULL
       AND NOT (lower(trim(o.TYPE)) = 'numeric' AND o._num_val IS NULL)
-      AND NOT (
-        (trim(o.CODE) = '4548-4' AND NULLIF(trim(o.UNITS), '') IS DISTINCT FROM '%')
-        OR (cu.canonical_unit IS NOT NULL AND NULLIF(trim(o.UNITS), '') IS NOT NULL AND trim(o.UNITS) <> cu.canonical_unit)
-      );
+      AND NOT (trim(o.CODE) = '4548-4' AND NULLIF(trim(o.UNITS), '') IS DISTINCT FROM '%');
   `);
 
   // Collect rule counts
@@ -293,6 +282,16 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
     conn,
     `SELECT count(*) AS genericChanged FROM clean_medications WHERE GENERIC_NAME <> lower(trim(DESCRIPTION))`
   );
+  const [{ flaggedStops }] = await queryAll<{ flaggedStops: string }>(
+    conn,
+    `SELECT count(*) AS flaggedStops FROM clean_medications WHERE STOP_DATE_INVALID`
+  );
+  const [{ unitNormalized }] = await queryAll<{ unitNormalized: string }>(
+    conn,
+    `SELECT count(*) AS unitNormalized FROM valid_observations_patient WHERE trim(UNITS) = '[iU]/L'`
+  );
+  report.push({ rule: "flagged:invalid_stop_date", table: "medications", affected: Number(flaggedStops) });
+  report.push({ rule: "unit_normalized_iu_to_u", table: "observations", affected: Number(unitNormalized) });
   report.push({ rule: "timestamp_to_date", table: "medications", affected: Number(medDates) });
   report.push({ rule: "timestamp_to_date", table: "observations", affected: Number(obsDates) });
   report.push({ rule: "generic_drug_name", table: "medications", affected: Number(genericChanged) });
