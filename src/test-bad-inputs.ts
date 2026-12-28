@@ -104,16 +104,24 @@ try {
     assert.equal(okRes.status, 200, "Cohort >= 10 should succeed");
     const okBody = (await okRes.json()) as { count: number };
     assert.equal(okBody.count, 12);
+  } finally {
+    server.close();
+    app.locals.closeDb();
+  }
 
-    // Differencing attack: 11 metformin patients vs 12 diabetes patients -> diff = 1 < 10
+  // Simulate server restart: new Express/DuckDB instance must still block differencing
+  const app2 = await createApp(dbPath);
+  const server2 = app2.listen(0);
+  try {
+    const { port } = server2.address() as { port: number };
     const diffRes = await fetch(`http://localhost:${port}/api/count/drug?name=metformin`);
-    assert.equal(diffRes.status, 403, "Differencing query (<10 diff) must be refused");
+    assert.equal(diffRes.status, 403, "Differencing query (<10 diff) must be refused across restarts");
     const diffBody = (await diffRes.json()) as { error: string; differencingBlocked?: boolean };
     assert.equal(diffBody.differencingBlocked, true);
     assert.ok(!JSON.stringify(diffBody).includes("11"), "Differencing 403 must never leak the real count");
   } finally {
-    server.close();
-    app.locals.closeDb();
+    server2.close();
+    app2.locals.closeDb();
   }
 
   console.log("=== Bad-Input, Salt-Key & Privacy Tests Passed (6/6) ===");
@@ -122,7 +130,7 @@ try {
   console.log("  3. Unknown patient (UNKNOWN_PAT_999)   -> rejected (unknown_patient)");
   console.log("  4. Bad STOP with valid START           -> kept & flagged (STOP_DATE_INVALID)");
   console.log("  5. Small-cohort query (7 < 10)         -> 403 without leaking count");
-  console.log("  6. Differencing query (12 vs 11)       -> 403 without leaking count");
+  console.log("  6. Differencing (12 vs 11, restarted)  -> 403 without leaking count");
 } finally {
   rmSync(tmpDir, { recursive: true, force: true });
 }

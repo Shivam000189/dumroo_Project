@@ -17,7 +17,7 @@
 - **What:** `src/privacy.ts` generates a random 32-byte hex salt into a gitignored `.key` file (`<dbPath>.key`) on first run and reuses it (unless `PSEUDONYM_SALT` is set). Uses it for both `patient_id` (`P_<16-hex>`) and per-patient `shift_days` (`[-180, +180]`), after computing `is_adult_at_first_metformin`. Drops all direct/indirect identifiers and `ENCOUNTER`/`PAYER`.
 
 ## Phase 6 & 8: Query API & Differencing Guard
-- **What:** `src/server.ts` serves aggregate counts (`>= 10`) and an accessible HTML console on `/`. Refuses `< 10` cohorts with HTTP `403` without revealing the real count, and blocks subset differencing (`< 10` patient difference against prior queries in the current server session).
+- **What:** `src/server.ts` serves aggregate counts (`>= 10`) and an accessible HTML console on `/`. Refuses `< 10` cohorts with HTTP `403` without revealing the real count, and persists answered cohorts in `query_history` in DuckDB to block subset differencing (`< 10` patient difference) even across server restarts.
 
 ## Phase 7: Bad-Input & Privacy Tests
 - **What:** `npm test` (`src/test-bad-inputs.ts`) runs 6 automated checks on synthetic temp CSVs: wrong HbA1c unit, impossible date, unknown patient, bad `STOP` with valid `START` (kept & flagged), small-cohort `403` without count leak, and differencing-guard `403` without count leak.
@@ -28,4 +28,4 @@
 ### Likely Interview Questions
 1. **Why not hardcode a default salt?** — A hardcoded default in public source code lets anyone recompute the pseudonym hashes; generating a random `.key` file on first run keeps the salt out of git while preserving stability across runs.
 2. **Why keep medications with `STOP < START` instead of dropping them?** — Their `START_DATE` is valid, so dropping them would silently erase real prescriptions; flagging `STOP_DATE_INVALID = TRUE` preserves the prescription while marking the stop date unreliable.
-3. **What are the limits of your differencing guard?** — It only catches one cohort contained in another within the current server process and resets on restart.
+3. **What are the limits of your differencing guard?** — It persists across restarts in `query_history`, but only catches one cohort contained in another; it cannot catch 3+ query non-subset compositions or external-data linking.

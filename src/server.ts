@@ -21,10 +21,11 @@ function checkDifferencing(
   return false;
 }
 
-function suppressOrSend(
+async function suppressOrSend(
   res: express.Response,
   cohort: Set<string>,
   history: Set<string>[],
+  onAccept: (cohort: Set<string>) => Promise<void>,
   payload: Record<string, unknown>
 ) {
   const count = cohort.size;
@@ -43,7 +44,7 @@ function suppressOrSend(
       threshold: MIN_COUNT,
     });
   }
-  history.push(cohort);
+  await onAccept(cohort);
   return res.json({ count, ...payload });
 }
 
@@ -51,8 +52,26 @@ export async function createApp(dbPath = "clinical.duckdb") {
   const db = await openDb(dbPath);
   const { conn } = db;
   const app = express();
-  const queryHistory: Set<string>[] = [];
   app.locals.closeDb = () => closeDb(db);
+
+  await conn.run(`
+    CREATE TABLE IF NOT EXISTS query_history (
+      patient_ids VARCHAR
+    );
+  `);
+  const saved = await queryAll<{ patient_ids: string }>(conn, `SELECT patient_ids FROM query_history`);
+  const queryHistory: Set<string>[] = saved.map((r) => new Set(JSON.parse(r.patient_ids) as string[]));
+
+  const recordCohort = async (cohort: Set<string>) => {
+    const isExactRepeat = queryHistory.some(
+      (prev) => prev.size === cohort.size && [...cohort].every((id) => prev.has(id))
+    );
+    if (!isExactRepeat) {
+      queryHistory.push(cohort);
+      const serialized = JSON.stringify([...cohort]);
+      await conn.run(`INSERT INTO query_history VALUES (${quote(serialized)});`);
+    }
+  };
 
   app.get("/health", (_req, res) => {
     res.json({ status: "ok" });
@@ -109,7 +128,7 @@ export async function createApp(dbPath = "clinical.duckdb") {
       WHERE COALESCE(p.is_adult_at_first_metformin, fm.first_met_date >= (p.birth_date + INTERVAL 18 YEAR));
       `
     );
-    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, {
+    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, recordCohort, {
       question:
         "Patients aged >= 18 at first metformin with type 2 diabetes and HbA1c > 5.7% after first metformin date",
     });
@@ -128,7 +147,7 @@ export async function createApp(dbPath = "clinical.duckdb") {
       conn,
       `SELECT DISTINCT patient_id FROM private_conditions WHERE ${where}`
     );
-    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, {
+    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, recordCohort, {
       filter: code ? { code } : { description: desc },
     });
   });
@@ -141,7 +160,7 @@ export async function createApp(dbPath = "clinical.duckdb") {
       `SELECT DISTINCT patient_id FROM private_medications
        WHERE generic_name LIKE ${quote(`%${name}%`)}`
     );
-    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, {
+    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, recordCohort, {
       filter: { drug: name },
     });
   });
@@ -164,7 +183,7 @@ export async function createApp(dbPath = "clinical.duckdb") {
       conn,
       `SELECT DISTINCT patient_id FROM private_observations WHERE ${clauses.join(" AND ")}`
     );
-    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, {
+    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, recordCohort, {
       filter: { code, gt: req.query.gt, lt: req.query.lt },
     });
   });

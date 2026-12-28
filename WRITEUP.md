@@ -13,7 +13,7 @@ The platform processes four clinical CSVs (`patients`, `conditions`, `medication
 5. **Query API & Differencing Guard (`src/server.ts`):** Serves only aggregate counts (`>= 10`), refusing smaller cohorts with HTTP `403` without ever including the real count in the refusal message. The differencing-guard idea came from the fact that a minimum count alone can be beaten by subtracting two queries (e.g., `count(A) - count(A \ {x}) = 1`).
 
 ## Limits & What Was Left Out
-- **Differencing guard scope:** The guard only catches one cohort contained in another (subset difference `< 10` patients) and resets on server restart because query history is stored in memory. Arbitrary overlapping non-subset queries or multi-session attacks would require persistent audit logs and differential privacy noise/rounding.
+- **Differencing guard scope:** Cohort history now persists in `query_history` inside `clinical.duckdb` across server restarts. However, the guard still only catches one cohort contained in another (subset difference `< 10` patients). It cannot catch multi-query non-subset compositions (combining 3+ overlapping queries such as `A ∪ B` and `A ∩ B` to isolate a small group), cross-dataset linking using external knowledge, or a full database reset (`clinical.duckdb` deleted). Defending against those requires differential privacy noise/rounding and a per-user privacy budget.
 - **No unit conversion for HbA1c:** Non-`%` HbA1c rows are rejected into `rejected_rows` rather than converted.
 - **Single-node DuckDB:** Chosen for zero-server simplicity on ~1.9M rows; multi-terabyte scale would require a distributed warehouse.
 
