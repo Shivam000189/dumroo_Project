@@ -34,3 +34,11 @@
   - None; both implementations agreed (`66`) on the first run.
 - **What I changed or rejected:**
   - Used exact calendar birthday comparison (`BIRTHDATE + INTERVAL 18 YEAR`) rather than year-subtraction.
+
+## Phase 5: Privacy & Pseudonymization
+- **What AI was used for:**
+  - Implementing `src/privacy.ts` to build `private_*` tables with salted SHA-256 `patient_id` and automated forbidden-column verification.
+- **What AI got wrong / gaps found:**
+  - None; verified 3,539 unique `patient_id` values and 0 identifier/encounter columns.
+- **What I changed or rejected:**
+  - Configurable `PSEUDONYM_SALT` env var instead of hardcoding a secret key.

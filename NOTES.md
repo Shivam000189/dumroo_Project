@@ -57,3 +57,13 @@
 ### Likely Interview Questions (Phase 4)
 1. **Why check `first_met_date >= BIRTHDATE + INTERVAL 18 YEAR` instead of `date_diff('year', BIRTHDATE, first_met_date) >= 18`?**
    - `date_diff('year', ...)` only subtracts calendar years, so someone born in December 2000 would look 18 in January 2018. Adding `INTERVAL 18 YEAR` checks the exact 18th birthday.
+
+## Phase 5: Privacy & Pseudonymization
+- **What we built (`src/privacy.ts`):**
+  - Created `private_patients`, `private_conditions`, `private_medications`, and `private_observations` using deterministic salted SHA-256 (`P_<16-hex>`) for `patient_id`.
+  - Dropped all direct and indirect identifiers (`Id`, `SSN`, `DRIVERS`, `PASSPORT`, `FIRST`, `LAST`, `ADDRESS`, `ZIP`, `LAT`, `LON`, `BIRTHPLACE`, `ENCOUNTER`, `PAYER`).
+  - Asserted 0 forbidden columns exist in any `private_*` table and 1-to-1 patient count (`3,539`).
+
+### Likely Interview Questions (Phase 5)
+1. **Why use salted SHA-256 instead of random UUIDs?**
+   - Random UUIDs break reproducibility across re-runs. Salted SHA-256 is deterministic for a given `PSEUDONYM_SALT` (stable made-up IDs) while preventing reversal without the salt.
