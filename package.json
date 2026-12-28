@@ -7,10 +7,13 @@
     "ingest": "tsx src/ingest.ts",
     "normalize": "tsx src/normalize.ts",
     "research": "tsx src/research.ts",
-    "privacy": "tsx src/privacy.ts"
+    "privacy": "tsx src/privacy.ts",
+    "serve": "tsx src/server.ts"
   },
   "dependencies": {
-    "@duckdb/node-api": "^2.0.1-r.2"
+    "@duckdb/node-api": "^2.0.1-r.2",
+    "@types/express": "^5.0.6",
+    "express": "^5.3.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

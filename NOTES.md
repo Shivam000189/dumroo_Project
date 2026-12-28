@@ -67,3 +67,16 @@
 ### Likely Interview Questions (Phase 5)
 1. **Why use salted SHA-256 instead of random UUIDs?**
    - Random UUIDs break reproducibility across re-runs. Salted SHA-256 is deterministic for a given `PSEUDONYM_SALT` (stable made-up IDs) while preventing reversal without the salt.
+
+## Phase 6: Query API with Small-Count Refusal
+- **What we built (`src/server.ts`):**
+  - Express API serving only aggregate counts (`GET /api/research`, `GET /api/count/condition`, `GET /api/count/drug`, `GET /api/count/lab`, `GET /api/rejected`) plus an accessible HTML console on `/`.
+  - Enforces a minimum cohort threshold of **10**: any query returning `< 10` patients is refused with HTTP `403` and no count is disclosed.
+  - Verified in browser and via HTTP: `/api/research` returns `200` (`count: 66`), `/api/count/condition?code=44054006` returns `200` (`count: 382`), and `/api/count/condition?code=NO_SUCH_CODE` returns `403` refusal.
+- **How to handle several queries that together reveal one person (Differencing / Composition Attacks):**
+  1. **Query-set overlap / differencing guard:** Track the underlying `patient_id` bitset/hash of each answered query in a session. If a new query's cohort differs from a previously answered cohort by `< 10` patients (e.g., `|A| = 101`, `|A \ {x}| = 100`, so `|A| - |A \ {x}| = 1`), refuse the new query.
+  2. **Privacy budget & query rounding / noise:** Round counts or add calibrated Laplace/Gaussian noise (Differential Privacy) so subtracting two large counts cannot isolate `1` individual, and cap total queries per session/researcher.
+
+### Likely Interview Questions (Phase 6)
+1. **Why isn't `count >= 10` alone enough to protect privacy?**
+   - An attacker can run `count(diabetes)` = 382 and `count(diabetes AND NOT born_on_1980-05-03)` = 381, then subtract to learn that 1 diabetic patient was born on that date. That's why differencing detection and/or noise/rounding are needed.

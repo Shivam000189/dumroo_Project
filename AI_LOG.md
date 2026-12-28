@@ -42,3 +42,11 @@
   - None; verified 3,539 unique `patient_id` values and 0 identifier/encounter columns.
 - **What I changed or rejected:**
   - Configurable `PSEUDONYM_SALT` env var instead of hardcoding a secret key.
+
+## Phase 6: Query API with Small-Count Refusal
+- **What AI was used for:**
+  - Building `src/server.ts` with Express aggregate endpoints, `< 10` refusal, and an accessible HTML console, then testing it in the browser.
+- **What AI got wrong / gaps found:**
+  - None; browser and accessibility checks (headings, labels, 44px tap targets, focus states, contrast) all passed.
+- **What I changed or rejected:**
+  - Kept the API strictly read-only aggregate counts (no record-level endpoints).
