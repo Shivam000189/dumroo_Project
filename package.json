@@ -10,7 +10,7 @@
     "privacy": "tsx src/privacy.ts",
     "serve": "tsx src/server.ts",
     "pipeline": "tsx src/pipeline.ts",
-    "test": "tsx src/test-bad-inputs.ts"
+    "test": "tsx src/test-bad-inputs.ts && tsx src/test-edge-cases.ts"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.2",
