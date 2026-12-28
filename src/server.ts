@@ -67,6 +67,21 @@ export async function createApp(dbPath = "clinical.duckdb") {
     res.json({ summary: rows });
   });
 
+  app.get("/api/receipt", async (_req, res) => {
+    const rows = await queryAll<{ receipt_json: string }>(
+      conn,
+      `SELECT receipt_json FROM pipeline_receipt LIMIT 1`
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: "No pipeline receipt found. Run pipeline first." });
+    }
+    const receipt = JSON.parse(rows[0].receipt_json);
+    if (typeof receipt?.result?.count === "number" && receipt.result.count < MIN_COUNT) {
+      receipt.result = { suppressed: true, threshold: MIN_COUNT };
+    }
+    return res.json(receipt);
+  });
+
   app.get("/api/research", async (_req, res) => {
     const rows = await queryAll<{ patient_id: string }>(
       conn,

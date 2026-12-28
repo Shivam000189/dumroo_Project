@@ -1,8 +1,9 @@
 import { parseArgs } from "node:util";
-import { closeDb, openDb, queryAll } from "./db.js";
+import { closeDb, openDb, queryAll, quote } from "./db.js";
 import { ingest } from "./ingest.js";
 import { normalize } from "./normalize.js";
 import { pseudonymize } from "./privacy.js";
+import { buildAnswerReceipt } from "./receipt.js";
 import { runResearchQuery } from "./research.js";
 import { createApp } from "./server.js";
 
@@ -73,6 +74,18 @@ try {
     throw new Error(`Post-shift research mismatch: ${postShiftCount} vs ${research.sqlCount}`);
   }
   console.log(`  Post-shift private_* verification: ${postShiftCount} (matches ${research.sqlCount})`);
+
+  const receipt = await buildAnswerReceipt({
+    dataFolder: values.data,
+    normReport,
+    researchCount: postShiftCount,
+  });
+  await db.conn.run(`
+    CREATE OR REPLACE TABLE pipeline_receipt (receipt_json VARCHAR);
+    INSERT INTO pipeline_receipt VALUES (${quote(JSON.stringify(receipt))});
+  `);
+  console.log("\n=== Answer Receipt ===");
+  console.log(JSON.stringify(receipt, null, 2));
 } finally {
   closeDb(db);
 }

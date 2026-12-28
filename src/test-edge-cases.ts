@@ -6,6 +6,7 @@ import { closeDb, openDb, queryAll } from "./db.js";
 import { ingest } from "./ingest.js";
 import { normalize } from "./normalize.js";
 import { pseudonymize } from "./privacy.js";
+import { buildAnswerReceipt } from "./receipt.js";
 import { runResearchQuery } from "./research.js";
 
 const tmpDir = mkdtempSync(join(tmpdir(), "clinical-edge-cases-"));
@@ -114,7 +115,26 @@ try {
     closeDb(db);
   }
 
-  console.log("=== Edge-Case Pipeline Test Passed (SQL=2, RawCSV=2, PostShift=2) ===");
+  const receipt = await buildAnswerReceipt({
+    dataFolder: tmpDir,
+    normReport: norm,
+    researchCount: research.sqlCount,
+  });
+  assert.equal(Object.keys(receipt.inputFileHashes).length, 4, "All 4 CSV SHA-256 hashes required");
+  assert.deepEqual(
+    receipt.result,
+    { suppressed: true, threshold: 10 },
+    "Receipt must suppress research count < 10"
+  );
+  for (const r of receipt.rulesApplied) {
+    assert.equal(
+      r.rowsAffected,
+      "<10 (suppressed)",
+      `Rule count < 10 must be suppressed in receipt (${r.rule})`
+    );
+  }
+
+  console.log("=== Edge-Case Pipeline Test Passed (SQL=2, RawCSV=2, PostShift=2, ReceiptSuppressed=true) ===");
 } finally {
   rmSync(tmpDir, { recursive: true, force: true });
 }
