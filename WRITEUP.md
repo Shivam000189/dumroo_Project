@@ -14,7 +14,7 @@ The platform processes four clinical CSVs (`patients`, `conditions`, `medication
 
 ## Limits & What Was Left Out
 - **Differencing guard scope:** Cohort history persists in `query_history` inside `research.duckdb` across server restarts, and refuses any query where both non-shared parts against an earlier cohort are `< 10` (covering both subset differences `1..9` and two-sided `1..9` overlaps). What still gets through: queries where one non-shared part is `< 10` and the other is `>= 10`, multi-query non-subset compositions (combining 3+ overlapping queries such as `A ∪ B` and `A ∩ B` to isolate a small group), cross-dataset linking using external knowledge, or deleting `research.duckdb`.
-- **Remaining quasi-identifiers in `private_patients`:** `gender`, `race`, `ethnicity`, `marital`, and shifted `birth_date`/`death_date` are kept in the internal store; the Query API mitigates re-identification by returning only aggregate counts `>= 10`.
+- **Pseudonymized is not anonymous; protect working artifacts:** `private_patients` replaces direct IDs with salted hashes and shifts dates, while `gender`, `race`, `ethnicity`, `marital`, and shifted `birth_date`/`death_date` remain. Even with date shifting, quasi-identifier combinations can risk re-identification if row-level tables are exposed. Therefore, only `research.duckdb` (`private_*` tables, `rejected_rows`, `pipeline_receipt`, `query_history`) is exported for the Query API—**never share the working database (`clinical.duckdb`) or the `.key` salt file**.
 - **No unit conversion for HbA1c:** Non-`%` HbA1c rows are quarantined into `rejected_rows` rather than converted.
 
 ## AI Log
