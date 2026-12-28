@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { closeDb, openDb, queryAll } from "./db.js";
 import { ingest } from "./ingest.js";
 import { normalize } from "./normalize.js";
-import { pseudonymize } from "./privacy.js";
+import { exportResearchDb, pseudonymize } from "./privacy.js";
 import { createApp } from "./server.js";
 
 const tmpDir = mkdtempSync(join(tmpdir(), "clinical-bad-inputs-"));
 const dbPath = join(tmpDir, "test.duckdb");
+const researchDbPath = join(tmpDir, "research.duckdb");
 
 try {
   // Build 12 synthetic patients so normal cohort queries pass >= 10
@@ -76,6 +77,28 @@ try {
   const priv2 = await pseudonymize(dbPath);
   assert.equal(readFileSync(`${dbPath}.key`, "utf8"), keyBefore, "Existing .key salt must be reused");
   assert.equal(priv1.saltSource, priv2.saltSource);
+  await exportResearchDb(dbPath, researchDbPath);
+
+  // Verify research.duckdb has no raw_ or clean_ tables and no original identifiers
+  const rdb = await openDb(researchDbPath);
+  try {
+    const tables = await queryAll<{ name: string }>(rdb.conn, `SHOW TABLES`);
+    for (const { name } of tables) {
+      assert.ok(!name.startsWith("raw_") && !name.startsWith("clean_"), `Unexpected non-private table: ${name}`);
+    }
+    const [{ leakedPat }] = await queryAll<{ leakedPat: string }>(
+      rdb.conn,
+      `SELECT count(*) AS leakedPat FROM private_patients WHERE patient_id LIKE 'SYNTH_%'`
+    );
+    assert.equal(Number(leakedPat), 0, "Original patient IDs must not appear in research.duckdb");
+    const patCols = await queryAll<{ column_name: string }>(rdb.conn, `DESCRIBE private_patients`);
+    const colNames = patCols.map((c) => c.column_name.toLowerCase());
+    for (const forbidden of ["id", "ssn", "first", "last", "address", "zip"]) {
+      assert.ok(!colNames.includes(forbidden), `Forbidden column ${forbidden} in research.duckdb`);
+    }
+  } finally {
+    closeDb(rdb);
+  }
 
   const db = await openDb(dbPath);
   try {
@@ -103,7 +126,7 @@ try {
   }
 
   // Bad Input 4: Query built to single out < 10 patients (count = 7 -> HTTP 403, must NOT leak 7)
-  const app = await createApp(dbPath);
+  const app = await createApp(researchDbPath);
   const server = app.listen(0);
   try {
     const { port } = server.address() as { port: number };
@@ -131,8 +154,8 @@ try {
     app.locals.closeDb();
   }
 
-  // Simulate server restart: new Express/DuckDB instance must still block differencing
-  const app2 = await createApp(dbPath);
+  // Simulate server restart: new Express/DuckDB instance on research.duckdb must still block differencing
+  const app2 = await createApp(researchDbPath);
   const server2 = app2.listen(0);
   try {
     const { port } = server2.address() as { port: number };

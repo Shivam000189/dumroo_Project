@@ -48,7 +48,7 @@ async function suppressOrSend(
   return res.json({ count, ...payload });
 }
 
-export async function createApp(dbPath = "clinical.duckdb") {
+export async function createApp(dbPath = "research.duckdb") {
   const db = await openDb(dbPath);
   const { conn } = db;
   const app = express();
@@ -294,7 +294,7 @@ export async function createApp(dbPath = "clinical.duckdb") {
 if (import.meta.url === `file:///${process.argv[1].replaceAll("\\", "/")}`) {
   const { values } = parseArgs({
     options: {
-      db: { type: "string", default: "clinical.duckdb" },
+      db: { type: "string", default: "research.duckdb" },
       port: { type: "string", default: "3000" },
     },
   });

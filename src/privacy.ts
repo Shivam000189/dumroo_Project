@@ -141,10 +141,47 @@ export async function pseudonymize(dbPath = "clinical.duckdb") {
   }
 }
 
+export async function exportResearchDb(
+  workDbPath = "clinical.duckdb",
+  researchDbPath = "research.duckdb"
+): Promise<void> {
+  const db = await openDb(workDbPath);
+  try {
+    await db.conn.run(`ATTACH ${quote(researchDbPath)} AS rdb;`);
+    for (const t of [
+      "private_patients",
+      "private_conditions",
+      "private_medications",
+      "private_observations",
+      "rejected_rows",
+    ]) {
+      await db.conn.run(`CREATE OR REPLACE TABLE rdb.${t} AS SELECT * FROM main.${t};`);
+    }
+    const hasReceipt = await queryAll<{ name: string }>(
+      db.conn,
+      `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'main' AND table_name = 'pipeline_receipt'`
+    );
+    if (hasReceipt.length > 0) {
+      await db.conn.run(
+        `CREATE OR REPLACE TABLE rdb.pipeline_receipt AS SELECT * FROM main.pipeline_receipt;`
+      );
+    }
+    await db.conn.run(`DETACH rdb;`);
+  } finally {
+    closeDb(db);
+  }
+}
+
 if (import.meta.url === `file:///${process.argv[1].replaceAll("\\", "/")}`) {
-  const { values } = parseArgs({ options: { db: { type: "string", default: "clinical.duckdb" } } });
+  const { values } = parseArgs({
+    options: {
+      db: { type: "string", default: "clinical.duckdb" },
+      out: { type: "string", default: "research.duckdb" },
+    },
+  });
   const res = await pseudonymize(values.db);
+  await exportResearchDb(values.db, values.out);
   console.log("=== Phase 5: Privacy & Pseudonymization ===");
   console.log(`  Pseudonymized patients: ${res.patients} (salt: ${res.saltSource})`);
-  console.log("  Verified: 0 identifier/encounter columns in private_* tables.");
+  console.log(`  Exported privacy-safe tables to ${values.out}`);
 }

@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { closeDb, openDb, queryAll, quote } from "./db.js";
 import { ingest } from "./ingest.js";
 import { normalize } from "./normalize.js";
-import { pseudonymize } from "./privacy.js";
+import { exportResearchDb, pseudonymize } from "./privacy.js";
 import { buildAnswerReceipt } from "./receipt.js";
 import { runResearchQuery } from "./research.js";
 import { createApp } from "./server.js";
@@ -11,6 +11,7 @@ const { values } = parseArgs({
   options: {
     data: { type: "string" },
     db: { type: "string", default: "clinical.duckdb" },
+    researchDb: { type: "string", default: "research.duckdb" },
     serve: { type: "boolean", default: false },
     port: { type: "string", default: "3000" },
   },
@@ -90,8 +91,11 @@ try {
   closeDb(db);
 }
 
+await exportResearchDb(dbPath, values.researchDb);
+console.log(`\nExported privacy-safe database to ${values.researchDb}`);
+
 if (values.serve) {
-  const app = await createApp(dbPath);
+  const app = await createApp(values.researchDb);
   const port = Number(values.port);
   app.listen(port, () => {
     console.log(`\nQuery API listening on http://localhost:${port}`);
