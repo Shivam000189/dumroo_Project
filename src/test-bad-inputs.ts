@@ -57,6 +57,12 @@ try {
     `2021-05-01T08:00:00Z,2021-04-01T08:00:00Z,SYNTH_1,PAY_1,ENC_1,860975,Metformin hydrochloride 500 MG Oral Tablet,10,5,1,10,44054006,Diabetes`
   );
 
+  // Unit conversion test: Globulin 10834-0 (canonical g/L, 10 rows in g/L + 1 row in g/dL -> x10)
+  for (let i = 1; i <= 10; i++) {
+    obsLines.push(`2021-06-01T08:00:00Z,SYNTH_${i},ENC_${i},10834-0,Globulin,30.0,g/L,numeric`);
+  }
+  obsLines.push(`2021-06-01T08:00:00Z,SYNTH_11,ENC_11,10834-0,Globulin,3.2,g/dL,numeric`);
+
   writeFileSync(join(tmpDir, "patients.csv"), patientLines.join("\n"));
   writeFileSync(join(tmpDir, "conditions.csv"), condLines.join("\n"));
   writeFileSync(join(tmpDir, "medications.csv"), medLines.join("\n"));
@@ -85,6 +91,13 @@ try {
     assert.equal(findRej("observations", "unknown_patient"), 1, "Unknown patient should be rejected");
     const flaggedStops = normReport.find((r) => r.rule === "flagged:invalid_stop_date")?.affected ?? 0;
     assert.equal(flaggedStops, 1, "Bad STOP with valid START should be kept and flagged");
+    const convertedUnits = normReport.find((r) => r.rule === "unit_converted_gdl_to_gl_x10")?.affected ?? 0;
+    assert.equal(convertedUnits, 1, "g/dL row should convert to g/L (x10)");
+    const [{ val }] = await queryAll<{ val: number }>(
+      db.conn,
+      `SELECT max(numeric_value) AS val FROM private_observations WHERE code = '10834-0' AND units = 'g/L'`
+    );
+    assert.ok(Math.abs(val - 32.0) < 0.001, "3.2 g/dL must convert to 32.0 g/L");
   } finally {
     closeDb(db);
   }

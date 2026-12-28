@@ -196,7 +196,7 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
     WHERE _start_dt IS NOT NULL;
   `);
 
-  // 4. Observations: deduplicate, unknown patient, timestamp -> YYYY-MM-DD, canonical unit per lab, numeric check
+  // 4. Observations: deduplicate, unknown patient, timestamp -> YYYY-MM-DD, one unit per LOINC code, numeric check
   await conn.run(`
     CREATE OR REPLACE TEMP TABLE dedup_observations AS
     SELECT *, row_number() OVER (
@@ -229,34 +229,111 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
     SELECT 'normalize', 'observations', _row_num, 'invalid_numeric_value'
     FROM valid_observations_patient
     WHERE _obs_dt IS NOT NULL AND lower(trim(TYPE)) = 'numeric' AND _num_val IS NULL;
+  `);
+
+  // Report multi-unit LOINC codes and value ranges (no patient data)
+  const multiUnitRanges = await queryAll<{
+    code: string;
+    units: string;
+    n: string;
+    min_val: number | null;
+    max_val: number | null;
+  }>(
+    conn,
+    `
+    WITH multi AS (
+      SELECT trim(CODE) AS code
+      FROM valid_observations_patient
+      WHERE NULLIF(trim(UNITS), '') IS NOT NULL
+      GROUP BY 1 HAVING count(DISTINCT trim(UNITS)) > 1
+    )
+    SELECT trim(o.CODE) AS code, trim(o.UNITS) AS units, count(*) AS n,
+      min(o._num_val) AS min_val, max(o._num_val) AS max_val
+    FROM valid_observations_patient o
+    JOIN multi m ON m.code = trim(o.CODE)
+    WHERE NULLIF(trim(o.UNITS), '') IS NOT NULL
+    GROUP BY 1, 2 ORDER BY 1, n DESC
+    `
+  );
+  if (multiUnitRanges.length > 0) {
+    console.log("  Multi-unit LOINC ranges:");
+    for (const r of multiUnitRanges) {
+      console.log(`    ${r.code} [${r.units}]: n=${r.n}, range=${r.min_val}..${r.max_val}`);
+    }
+  }
+
+  await conn.run(`
+    CREATE OR REPLACE TEMP TABLE canonical_units AS
+    SELECT CODE,
+      CASE WHEN CODE = '4548-4' THEN '%' ELSE arg_max(unit, cnt) END AS canonical_unit
+    FROM (
+      SELECT trim(CODE) AS CODE, trim(UNITS) AS unit, count(*) AS cnt
+      FROM valid_observations_patient
+      WHERE NULLIF(trim(UNITS), '') IS NOT NULL
+      GROUP BY 1, 2
+    )
+    GROUP BY CODE;
+
+    CREATE OR REPLACE TEMP TABLE unit_mapped_observations AS
+    SELECT
+      o.*,
+      cu.canonical_unit,
+      CASE
+        WHEN trim(o.CODE) = '4548-4' THEN trim(o.UNITS)
+        WHEN cu.canonical_unit = 'g/L' AND trim(o.UNITS) = 'g/dL' AND o._num_val IS NOT NULL THEN 'g/L'
+        WHEN cu.canonical_unit = 'U/L' AND trim(o.UNITS) = '[iU]/L' THEN 'U/L'
+        WHEN trim(o.CODE) = '33914-3' AND cu.canonical_unit = 'mL/min/{1.73_m2}' AND trim(o.UNITS) = 'mL/min' THEN 'mL/min/{1.73_m2}'
+        ELSE NULLIF(trim(o.UNITS), '')
+      END AS _norm_unit,
+      CASE
+        WHEN cu.canonical_unit = 'g/L' AND trim(o.UNITS) = 'g/dL' AND o._num_val IS NOT NULL THEN o._num_val * 10.0
+        ELSE o._num_val
+      END AS _norm_num_val,
+      CASE
+        WHEN cu.canonical_unit = 'g/L' AND trim(o.UNITS) = 'g/dL' AND o._num_val IS NOT NULL THEN CAST(o._num_val * 10.0 AS VARCHAR)
+        ELSE trim(o.VALUE)
+      END AS _norm_val_str,
+      (cu.canonical_unit = 'g/L' AND trim(o.UNITS) = 'g/dL' AND o._num_val IS NOT NULL) AS _was_converted,
+      (
+        (cu.canonical_unit = 'U/L' AND trim(o.UNITS) = '[iU]/L')
+        OR (trim(o.CODE) = '33914-3' AND cu.canonical_unit = 'mL/min/{1.73_m2}' AND trim(o.UNITS) = 'mL/min')
+      ) AS _was_renamed
+    FROM valid_observations_patient o
+    LEFT JOIN canonical_units cu ON cu.CODE = trim(o.CODE)
+    WHERE o._obs_dt IS NOT NULL
+      AND NOT (lower(trim(o.TYPE)) = 'numeric' AND o._num_val IS NULL);
 
     INSERT INTO rejected_rows
-    SELECT 'normalize', 'observations', o._row_num, 'invalid_unit'
-    FROM valid_observations_patient o
-    WHERE o._obs_dt IS NOT NULL
-      AND NOT (lower(trim(o.TYPE)) = 'numeric' AND o._num_val IS NULL)
-      AND trim(o.CODE) = '4548-4'
-      AND NULLIF(trim(o.UNITS), '') IS DISTINCT FROM '%';
+    SELECT 'normalize', 'observations', _row_num, 'invalid_unit'
+    FROM unit_mapped_observations
+    WHERE (trim(CODE) = '4548-4' AND _norm_unit IS DISTINCT FROM '%')
+       OR (canonical_unit IS NOT NULL AND _norm_unit IS NOT NULL AND _norm_unit <> canonical_unit);
 
     CREATE OR REPLACE TABLE clean_observations AS
     SELECT
-      o._obs_dt AS OBS_DATE,
-      trim(o.PATIENT) AS PATIENT,
-      NULLIF(trim(o.ENCOUNTER), '') AS ENCOUNTER,
-      trim(o.CODE) AS CODE,
-      trim(o.DESCRIPTION) AS DESCRIPTION,
-      trim(o.VALUE) AS VALUE,
-      o._num_val AS NUMERIC_VALUE,
-      CASE
-        WHEN NULLIF(trim(o.UNITS), '') = '[iU]/L' THEN 'U/L'
-        ELSE NULLIF(trim(o.UNITS), '')
-      END AS UNITS,
-      lower(trim(o.TYPE)) AS TYPE
-    FROM valid_observations_patient o
-    WHERE o._obs_dt IS NOT NULL
-      AND NOT (lower(trim(o.TYPE)) = 'numeric' AND o._num_val IS NULL)
-      AND NOT (trim(o.CODE) = '4548-4' AND NULLIF(trim(o.UNITS), '') IS DISTINCT FROM '%');
+      _obs_dt AS OBS_DATE,
+      trim(PATIENT) AS PATIENT,
+      NULLIF(trim(ENCOUNTER), '') AS ENCOUNTER,
+      trim(CODE) AS CODE,
+      trim(DESCRIPTION) AS DESCRIPTION,
+      _norm_val_str AS VALUE,
+      _norm_num_val AS NUMERIC_VALUE,
+      _norm_unit AS UNITS,
+      lower(trim(TYPE)) AS TYPE
+    FROM unit_mapped_observations
+    WHERE NOT (
+      (trim(CODE) = '4548-4' AND _norm_unit IS DISTINCT FROM '%')
+      OR (canonical_unit IS NOT NULL AND _norm_unit IS NOT NULL AND _norm_unit <> canonical_unit)
+    );
   `);
+
+  const multiAfter = await queryAll<{ code: string }>(
+    conn,
+    `SELECT CODE AS code FROM clean_observations WHERE UNITS IS NOT NULL GROUP BY 1 HAVING count(DISTINCT UNITS) > 1`
+  );
+  if (multiAfter.length > 0) {
+    throw new Error(`Multiple units remain for LOINC codes: ${multiAfter.map((r) => r.code).join(", ")}`);
+  }
 
   // Collect rule counts
   const rejCounts = await queryAll<{ table_name: string; reason: string; n: string }>(
@@ -286,12 +363,17 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
     conn,
     `SELECT count(*) AS flaggedStops FROM clean_medications WHERE STOP_DATE_INVALID`
   );
-  const [{ unitNormalized }] = await queryAll<{ unitNormalized: string }>(
+  const [{ unitConverted }] = await queryAll<{ unitConverted: string }>(
     conn,
-    `SELECT count(*) AS unitNormalized FROM valid_observations_patient WHERE trim(UNITS) = '[iU]/L'`
+    `SELECT count(*) AS unitConverted FROM unit_mapped_observations WHERE _was_converted`
+  );
+  const [{ unitRenamed }] = await queryAll<{ unitRenamed: string }>(
+    conn,
+    `SELECT count(*) AS unitRenamed FROM unit_mapped_observations WHERE _was_renamed`
   );
   report.push({ rule: "flagged:invalid_stop_date", table: "medications", affected: Number(flaggedStops) });
-  report.push({ rule: "unit_normalized_iu_to_u", table: "observations", affected: Number(unitNormalized) });
+  report.push({ rule: "unit_converted_gdl_to_gl_x10", table: "observations", affected: Number(unitConverted) });
+  report.push({ rule: "unit_renamed_equivalent", table: "observations", affected: Number(unitRenamed) });
   report.push({ rule: "timestamp_to_date", table: "medications", affected: Number(medDates) });
   report.push({ rule: "timestamp_to_date", table: "observations", affected: Number(obsDates) });
   report.push({ rule: "generic_drug_name", table: "medications", affected: Number(genericChanged) });
