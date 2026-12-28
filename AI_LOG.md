@@ -74,3 +74,11 @@
   - None; fresh run from deleted `clinical.duckdb` passed end-to-end.
 - **What I changed or rejected:**
   - Added post-shift verification against `private_*` inside `src/pipeline.ts` so every run proves date shifting preserved the research answer.
+
+## Phase 10: Write-Up & Demo Script
+- **What AI was used for:**
+  - Drafting `WRITEUP.md` and `DEMO_SCRIPT.md` from verified pipeline outputs and test runs.
+- **What AI got wrong / gaps found:**
+  - None.
+- **What I changed or rejected:**
+  - Kept the write-up strictly to observed behavior, verified counts (`66`), and documented limits.

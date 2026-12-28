@@ -113,3 +113,8 @@
 ### Likely Interview Questions (Phase 9)
 1. **How would you run this on a brand-new dataset folder from the judges?**
    - `npm run pipeline -- --data <new-folder> --serve` — no patient IDs, paths, or answers are hardcoded.
+
+## Phase 10: One-Page Write-Up & Demo Script
+- **What we built:**
+  - `WRITEUP.md` — concise one-page design, limits, what was left out and why, and reference to `AI_LOG.md`.
+  - `DEMO_SCRIPT.md` — 2–3 minute recording walkthrough covering the one-command pipeline, research answer (`66`), bad-input/differencing tests (`npm test`), and live Query API console.
