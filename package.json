@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "profile": "tsx src/profile.ts"
+    "profile": "tsx src/profile.ts",
+    "ingest": "tsx src/ingest.ts"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.2"

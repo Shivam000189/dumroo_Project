@@ -22,3 +22,13 @@
    - `src/profile.ts` only queries `COUNT(*)`, `DISTINCT`, `IS NULL / trim() = ''`, `GROUP BY` on masked date shapes (`regexp_replace(..., '[0-9]', '9', 'g')`), and `UNITS` for HbA1c. No patient names, IDs, or individual rows are printed.
 3. **Why DuckDB instead of loading everything into JS arrays or Postgres?**
    - DuckDB runs embedded in Node.js with zero server setup and processes 1.48M+ observation rows in seconds using vectorized SQL.
+
+## Phase 2: Ingestion with Rejection Log
+- **What we built:**
+  - `src/db.ts` — shared DuckDB helper (`openDb`, `queryAll`, `quote`).
+  - `src/ingest.ts` — loads all 4 CSVs as `all_varchar=true` with a 1-based `_row_num`, validates required fields (`Id`/`BIRTHDATE` for patients, `PATIENT`/`CODE`/`START` or `DATE`/`VALUE` for clinical tables), logs any rejected row into `rejected_rows (phase, table_name, row_num, reason)`, and stores valid rows in `raw_<table>`.
+- **Why:** Never silently drop rows; keeping `rejected_rows` in DuckDB gives a queryable audit trail without printing any patient values.
+
+### Likely Interview Questions (Phase 2)
+1. **Why keep `rejected_rows` with only `(phase, table_name, row_num, reason)` instead of storing the full raw row in logs?**
+   - Logging raw row text to stdout or files risks leaking patient names, SSNs, or addresses. Storing `table_name + row_num + reason` lets us audit *which* row failed and *why* without exposing PHI.

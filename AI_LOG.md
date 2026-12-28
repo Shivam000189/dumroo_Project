@@ -10,3 +10,11 @@
   - First recursive search on `D:\shivam` timed out traversing unrelated folders before finding `coherent-clinical-data-csv` inside the workspace.
 - **What I changed or rejected:**
   - Kept all CSVs and `.duckdb` files gitignored; verified row counts match the PDF (`3,539`, `35,874`, `371,210`, `1,480,409`).
+
+## Phase 2: Ingestion with Rejection Log
+- **What AI was used for:**
+  - Writing `src/db.ts` and `src/ingest.ts` with `rejected_rows` audit logging.
+- **What AI got wrong / gaps found:**
+  - None yet; structural checks verified on the full dataset.
+- **What I changed or rejected:**
+  - Avoided storing raw CSV row values in `rejected_rows` or printing them to stdout to prevent accidental PHI leakage.
