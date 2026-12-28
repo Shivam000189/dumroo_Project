@@ -14,7 +14,7 @@ function checkDifferencing(
     for (const id of candidate) if (!prev.has(id)) onlyNew++;
     for (const id of prev) if (!candidate.has(id)) onlyPrev++;
     if (onlyNew + onlyPrev === 0) continue; // exact repeat query is safe
-    if ((onlyNew === 0 && onlyPrev < MIN_COUNT) || (onlyPrev === 0 && onlyNew < MIN_COUNT)) {
+    if (onlyNew < MIN_COUNT && onlyPrev < MIN_COUNT) {
       return true;
     }
   }

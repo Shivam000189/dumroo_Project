@@ -23,12 +23,17 @@ try {
   ];
   const obsLines = ["DATE,PATIENT,ENCOUNTER,CODE,DESCRIPTION,VALUE,UNITS,TYPE"];
 
-  for (let i = 1; i <= 12; i++) {
+  for (let i = 1; i <= 13; i++) {
     const pid = `SYNTH_${i}`;
     patientLines.push(
       `${pid},1980-01-01,,999-00-000${i},,,Mr.,Test${i},User${i},,,S,white,nonhispanic,M,City,123 St,City,MA,County,01001,42.0,-71.0,100,50`
     );
-    condLines.push(`2020-01-01,,${pid},ENC_${i},44054006,Diabetes`);
+    if (i <= 12) {
+      condLines.push(`2020-01-01,,${pid},ENC_${i},44054006,Diabetes`);
+    }
+    if (i >= 2 && i <= 13) {
+      condLines.push(`2020-01-01,,${pid},ENC_${i},OVERLAP_1,Overlap Condition`);
+    }
     if (i <= 11) {
       medLines.push(
         `2021-01-01T08:00:00Z,,${pid},PAY_${i},ENC_${i},860975,Metformin hydrochloride 500 MG Oral Tablet,10,5,1,10,44054006,Diabetes`
@@ -167,18 +172,25 @@ try {
     const diffBody = (await diffRes.json()) as { error: string; differencingBlocked?: boolean };
     assert.equal(diffBody.differencingBlocked, true);
     assert.ok(!JSON.stringify(diffBody).includes("11"), "Differencing 403 must never leak the real count");
+
+    // Overlapping cohorts where both non-shared parts are 1..9 (1 vs 1) must also be refused
+    const overlapRes = await fetch(`http://localhost:${port}/api/count/condition?code=OVERLAP_1`);
+    assert.equal(overlapRes.status, 403, "Overlapping cohort with both non-shared parts in 1..9 must be refused");
+    const overlapBody = (await overlapRes.json()) as { differencingBlocked?: boolean };
+    assert.equal(overlapBody.differencingBlocked, true);
   } finally {
     server2.close();
     app2.locals.closeDb();
   }
 
-  console.log("=== Bad-Input, Salt-Key & Privacy Tests Passed (6/6) ===");
+  console.log("=== Bad-Input, Salt-Key & Privacy Tests Passed (7/7) ===");
   console.log("  1. Lab result in wrong unit (mmol/mol) -> rejected (invalid_unit)");
-  console.log("  2. Impossible date (2021-02-30)        -> rejected (invalid_date)");
-  console.log("  3. Unknown patient (UNKNOWN_PAT_999)   -> rejected (unknown_patient)");
-  console.log("  4. Bad STOP with valid START           -> kept & flagged (STOP_DATE_INVALID)");
-  console.log("  5. Small-cohort query (7 < 10)         -> 403 without leaking count");
-  console.log("  6. Differencing (12 vs 11, restarted)  -> 403 without leaking count");
+  console.log("  2. Blank unit on numeric LOINC         -> rejected (missing_unit)");
+  console.log("  3. Impossible date (2021-02-30)        -> rejected (invalid_date)");
+  console.log("  4. Unknown patient (UNKNOWN_PAT_999)   -> rejected (unknown_patient)");
+  console.log("  5. Bad STOP with valid START           -> kept & flagged (STOP_DATE_INVALID)");
+  console.log("  6. Small-cohort query (7 < 10)         -> 403 without leaking count");
+  console.log("  7. Differencing (subset + 1v1 overlap) -> 403 across restarts");
 } finally {
   rmSync(tmpDir, { recursive: true, force: true });
 }
