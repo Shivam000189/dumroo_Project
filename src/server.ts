@@ -4,7 +4,30 @@ import { closeDb, openDb, queryAll, quote } from "./db.js";
 
 const MIN_COUNT = 10;
 
-function suppressOrSend(res: express.Response, count: number, payload: Record<string, unknown>) {
+function checkDifferencing(
+  history: Set<string>[],
+  candidate: Set<string>
+): boolean {
+  for (const prev of history) {
+    let onlyNew = 0;
+    let onlyPrev = 0;
+    for (const id of candidate) if (!prev.has(id)) onlyNew++;
+    for (const id of prev) if (!candidate.has(id)) onlyPrev++;
+    if (onlyNew + onlyPrev === 0) continue; // exact repeat query is safe
+    if ((onlyNew === 0 && onlyPrev < MIN_COUNT) || (onlyPrev === 0 && onlyNew < MIN_COUNT)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function suppressOrSend(
+  res: express.Response,
+  cohort: Set<string>,
+  history: Set<string>[],
+  payload: Record<string, unknown>
+) {
+  const count = cohort.size;
   if (count < MIN_COUNT) {
     return res.status(403).json({
       error: `Refused: count (${count}) is under the privacy threshold of ${MIN_COUNT}.`,
@@ -12,6 +35,15 @@ function suppressOrSend(res: express.Response, count: number, payload: Record<st
       threshold: MIN_COUNT,
     });
   }
+  if (checkDifferencing(history, cohort)) {
+    return res.status(403).json({
+      error: `Refused: cohort differs by fewer than ${MIN_COUNT} patients from a prior query (differencing attack guard).`,
+      suppressed: true,
+      differencingBlocked: true,
+      threshold: MIN_COUNT,
+    });
+  }
+  history.push(cohort);
   return res.json({ count, ...payload });
 }
 
@@ -19,6 +51,7 @@ export async function createApp(dbPath = "clinical.duckdb") {
   const db = await openDb(dbPath);
   const { conn } = db;
   const app = express();
+  const queryHistory: Set<string>[] = [];
   app.locals.closeDb = () => closeDb(db);
 
   app.get("/health", (_req, res) => {
@@ -35,7 +68,7 @@ export async function createApp(dbPath = "clinical.duckdb") {
   });
 
   app.get("/api/research", async (_req, res) => {
-    const [{ cnt }] = await queryAll<{ cnt: string }>(
+    const rows = await queryAll<{ patient_id: string }>(
       conn,
       `
       WITH first_metformin AS (
@@ -53,15 +86,15 @@ export async function createApp(dbPath = "clinical.duckdb") {
         JOIN first_metformin fm ON fm.patient_id = o.patient_id
         WHERE o.code = '4548-4' AND o.units = '%' AND o.numeric_value > 5.7 AND o.obs_date > fm.first_met_date
       )
-      SELECT count(*) AS cnt
+      SELECT p.patient_id
       FROM private_patients p
       JOIN first_metformin fm ON fm.patient_id = p.patient_id
       JOIN diabetic_patients d ON d.patient_id = p.patient_id
       JOIN elevated_hba1c h ON h.patient_id = p.patient_id
-      WHERE fm.first_met_date >= (p.birth_date + INTERVAL 18 YEAR);
+      WHERE COALESCE(p.is_adult_at_first_metformin, fm.first_met_date >= (p.birth_date + INTERVAL 18 YEAR));
       `
     );
-    return suppressOrSend(res, Number(cnt), {
+    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, {
       question:
         "Patients aged >= 18 at first metformin with type 2 diabetes and HbA1c > 5.7% after first metformin date",
     });
@@ -76,22 +109,26 @@ export async function createApp(dbPath = "clinical.duckdb") {
     const where = code
       ? `code = ${quote(code)}`
       : `lower(description) LIKE ${quote(`%${desc}%`)}`;
-    const [{ cnt }] = await queryAll<{ cnt: string }>(
+    const rows = await queryAll<{ patient_id: string }>(
       conn,
-      `SELECT count(DISTINCT patient_id) AS cnt FROM private_conditions WHERE ${where}`
+      `SELECT DISTINCT patient_id FROM private_conditions WHERE ${where}`
     );
-    return suppressOrSend(res, Number(cnt), { filter: code ? { code } : { description: desc } });
+    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, {
+      filter: code ? { code } : { description: desc },
+    });
   });
 
   app.get("/api/count/drug", async (req, res) => {
     const name = String(req.query.name ?? "").trim().toLowerCase();
     if (!name) return res.status(400).json({ error: "Provide ?name=" });
-    const [{ cnt }] = await queryAll<{ cnt: string }>(
+    const rows = await queryAll<{ patient_id: string }>(
       conn,
-      `SELECT count(DISTINCT patient_id) AS cnt FROM private_medications
+      `SELECT DISTINCT patient_id FROM private_medications
        WHERE generic_name LIKE ${quote(`%${name}%`)}`
     );
-    return suppressOrSend(res, Number(cnt), { filter: { drug: name } });
+    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, {
+      filter: { drug: name },
+    });
   });
 
   app.get("/api/count/lab", async (req, res) => {
@@ -108,11 +145,13 @@ export async function createApp(dbPath = "clinical.duckdb") {
       if (Number.isNaN(lt)) return res.status(400).json({ error: "Invalid lt number" });
       clauses.push(`numeric_value < ${lt}`);
     }
-    const [{ cnt }] = await queryAll<{ cnt: string }>(
+    const rows = await queryAll<{ patient_id: string }>(
       conn,
-      `SELECT count(DISTINCT patient_id) AS cnt FROM private_observations WHERE ${clauses.join(" AND ")}`
+      `SELECT DISTINCT patient_id FROM private_observations WHERE ${clauses.join(" AND ")}`
     );
-    return suppressOrSend(res, Number(cnt), { filter: { code, gt: req.query.gt, lt: req.query.lt } });
+    return suppressOrSend(res, new Set(rows.map((r) => r.patient_id)), queryHistory, {
+      filter: { code, gt: req.query.gt, lt: req.query.lt },
+    });
   });
 
   app.get("/", (_req, res) => {

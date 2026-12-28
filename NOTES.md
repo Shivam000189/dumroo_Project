@@ -93,3 +93,13 @@
 ### Likely Interview Questions (Phase 7)
 1. **Why did you use synthetic temp CSVs in `npm test` instead of editing the real dataset?**
    - Keeps the test deterministic, fast (~2s), self-cleaning, and free of any real/Coherent patient records in the repo.
+
+## Phase 8: Date Shifting & Differencing Guard
+- **What we built:**
+  - **Date shifting (`src/privacy.ts`):** Shifted all dates (`birth_date`, `death_date`, `start_date`, `stop_date`, `obs_date`) for each patient by the same deterministic per-patient offset (`[-180, +180]` days), while computing `is_adult_at_first_metformin` *before* shifting so leap-year boundaries cannot flip age-18 status.
+  - **Differencing guard (`src/server.ts`):** Tracks `Set<string>` of `patient_id`s for each answered query in the session. If a new query's cohort differs from a prior query by `1..9` patients (subset difference `< 10`), it refuses with HTTP `403` (`differencingBlocked: true`).
+  - **Verified (`npm test`):** 5/5 tests pass, including the differencing attack test (12 diabetes patients followed by 11 metformin patients -> diff = 1 -> `403`).
+
+### Likely Interview Questions (Phase 8)
+1. **Why decide adult status *before* shifting dates?**
+   - Adding/subtracting days across leap years can shift `birth_date + 18 years` by 1 day relative to `first_metformin_date`. Computing `is_adult_at_first_metformin` before shifting guarantees the research answer is invariant.

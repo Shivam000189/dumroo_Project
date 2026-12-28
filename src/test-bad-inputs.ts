@@ -28,9 +28,11 @@ try {
       `${pid},1980-01-01,,999-00-000${i},,,Mr.,Test${i},User${i},,,S,white,nonhispanic,M,City,123 St,City,MA,County,01001,42.0,-71.0,100,50`
     );
     condLines.push(`2020-01-01,,${pid},ENC_${i},44054006,Diabetes`);
-    medLines.push(
-      `2021-01-01T08:00:00Z,,${pid},PAY_${i},ENC_${i},860975,Metformin hydrochloride 500 MG Oral Tablet,10,5,1,10,44054006,Diabetes`
-    );
+    if (i <= 11) {
+      medLines.push(
+        `2021-01-01T08:00:00Z,,${pid},PAY_${i},ENC_${i},860975,Metformin hydrochloride 500 MG Oral Tablet,10,5,1,10,44054006,Diabetes`
+      );
+    }
     obsLines.push(
       `2021-06-01T08:00:00Z,${pid},ENC_${i},4548-4,Hemoglobin A1c,6.5,%,numeric`
     );
@@ -87,16 +89,23 @@ try {
     assert.equal(okRes.status, 200, "Cohort >= 10 should succeed");
     const okBody = (await okRes.json()) as { count: number };
     assert.equal(okBody.count, 12);
+
+    // Differencing attack: 11 metformin patients vs 12 diabetes patients -> diff = 1 < 10
+    const diffRes = await fetch(`http://localhost:${port}/api/count/drug?name=metformin`);
+    assert.equal(diffRes.status, 403, "Differencing query (<10 diff) must be refused");
+    const diffBody = (await diffRes.json()) as { differencingBlocked?: boolean };
+    assert.equal(diffBody.differencingBlocked, true);
   } finally {
     server.close();
     app.locals.closeDb();
   }
 
-  console.log("=== Phase 7: Bad-Input Tests Passed (4/4) ===");
+  console.log("=== Phase 7 & 8: Bad-Input & Differencing Tests Passed (5/5) ===");
   console.log("  1. Lab result in wrong unit (mmol/mol) -> rejected (invalid_unit)");
   console.log("  2. Impossible date (2021-02-30)        -> rejected (invalid_date)");
   console.log("  3. Unknown patient (UNKNOWN_PAT_999)   -> rejected (unknown_patient)");
   console.log("  4. Single-patient query (count=1 < 10) -> refused  (HTTP 403)");
+  console.log("  5. Differencing query (12 vs 11 = 1)   -> refused  (HTTP 403)");
 } finally {
   rmSync(tmpDir, { recursive: true, force: true });
 }

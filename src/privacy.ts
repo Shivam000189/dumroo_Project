@@ -33,49 +33,65 @@ export async function pseudonymize(dbPath = "clinical.duckdb") {
     `'P_' || substr(sha256(concat(${quote(salt)}, ':', ${col})), 1, 16)`;
 
   await conn.run(`
+    CREATE OR REPLACE TEMP TABLE patient_map AS
+    SELECT
+      Id AS raw_id,
+      ${pseudoExpr("Id")} AS patient_id,
+      (CAST(hash(Id || ${quote(salt)}) % 361 AS INTEGER) - 180) AS shift_days
+    FROM clean_patients;
+
     CREATE OR REPLACE TABLE private_patients AS
     SELECT
-      ${pseudoExpr("Id")} AS patient_id,
-      BIRTHDATE AS birth_date,
-      DEATHDATE AS death_date,
-      GENDER AS gender,
-      RACE AS race,
-      ETHNICITY AS ethnicity,
-      MARITAL AS marital
-    FROM clean_patients;
+      pm.patient_id,
+      CAST(p.BIRTHDATE + pm.shift_days * INTERVAL 1 DAY AS DATE) AS birth_date,
+      CAST(p.DEATHDATE + pm.shift_days * INTERVAL 1 DAY AS DATE) AS death_date,
+      p.GENDER AS gender,
+      p.RACE AS race,
+      p.ETHNICITY AS ethnicity,
+      p.MARITAL AS marital,
+      (
+        SELECT MIN(m.START_DATE) >= (p.BIRTHDATE + INTERVAL 18 YEAR)
+        FROM clean_medications m
+        WHERE m.PATIENT = p.Id AND m.GENERIC_NAME LIKE '%metformin%'
+      ) AS is_adult_at_first_metformin
+    FROM clean_patients p
+    JOIN patient_map pm ON pm.raw_id = p.Id;
 
     CREATE OR REPLACE TABLE private_conditions AS
     SELECT
-      ${pseudoExpr("PATIENT")} AS patient_id,
-      START_DATE AS start_date,
-      STOP_DATE AS stop_date,
-      CODE AS code,
-      DESCRIPTION AS description
-    FROM clean_conditions;
+      pm.patient_id,
+      CAST(c.START_DATE + pm.shift_days * INTERVAL 1 DAY AS DATE) AS start_date,
+      CAST(c.STOP_DATE + pm.shift_days * INTERVAL 1 DAY AS DATE) AS stop_date,
+      c.CODE AS code,
+      c.DESCRIPTION AS description
+    FROM clean_conditions c
+    JOIN patient_map pm ON pm.raw_id = c.PATIENT;
 
     CREATE OR REPLACE TABLE private_medications AS
     SELECT
-      ${pseudoExpr("PATIENT")} AS patient_id,
-      START_DATE AS start_date,
-      STOP_DATE AS stop_date,
-      CODE AS code,
-      DESCRIPTION AS description,
-      GENERIC_NAME AS generic_name,
-      REASONCODE AS reason_code,
-      REASONDESCRIPTION AS reason_description
-    FROM clean_medications;
+      pm.patient_id,
+      CAST(m.START_DATE + pm.shift_days * INTERVAL 1 DAY AS DATE) AS start_date,
+      CAST(m.STOP_DATE + pm.shift_days * INTERVAL 1 DAY AS DATE) AS stop_date,
+      m.CODE AS code,
+      m.DESCRIPTION AS description,
+      m.GENERIC_NAME AS generic_name,
+      m.REASONCODE AS reason_code,
+      m.REASONDESCRIPTION AS reason_description
+    FROM clean_medications m
+    JOIN patient_map pm ON pm.raw_id = m.PATIENT;
 
     CREATE OR REPLACE TABLE private_observations AS
     SELECT
-      ${pseudoExpr("PATIENT")} AS patient_id,
-      OBS_DATE AS obs_date,
-      CODE AS code,
-      DESCRIPTION AS description,
-      VALUE AS value,
-      NUMERIC_VALUE AS numeric_value,
-      UNITS AS units,
-      TYPE AS type
-    FROM clean_observations;
+      pm.patient_id,
+      CAST(o.OBS_DATE + pm.shift_days * INTERVAL 1 DAY AS DATE) AS obs_date,
+      o.CODE AS code,
+      o.DESCRIPTION AS description,
+      o.VALUE AS value,
+      o.NUMERIC_VALUE AS numeric_value,
+      o.UNITS AS units,
+      o.TYPE AS type
+    FROM clean_observations o
+    JOIN patient_map pm ON pm.raw_id = o.PATIENT;
   `);
 
   // Verify no forbidden identifier or encounter columns exist in any private_* table

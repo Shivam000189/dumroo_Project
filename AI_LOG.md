@@ -58,3 +58,11 @@
   - Initial `npm test` failed on Windows with a DuckDB file-lock error (`Cannot open file ... used by another process`) because `openDb()` did not close `DuckDBConnection` and `DuckDBInstance` between sequential pipeline steps.
 - **What I changed or rejected:**
   - Added `closeDb()` (`conn.closeSync(); instance.closeSync()`) in `src/db.ts` and `finally` blocks across all modules, then re-ran `npm test` until all 4 cases passed.
+
+## Phase 8: Date Shifting & Differencing Guard
+- **What AI was used for:**
+  - Implementing per-patient date shifting in `src/privacy.ts`, session cohort differencing detection in `src/server.ts`, and a differencing test in `src/test-bad-inputs.ts`.
+- **What AI got wrong / gaps found:**
+  - `abs(hash(...)) % 361 - 180` threw a DuckDB `UINT64` underflow error when the modulo result was `< 180`.
+- **What I changed or rejected:**
+  - Cast `hash(...) % 361` to `INTEGER` before subtracting `180`, and re-ran `npm test` (5/5 passed) and `npm run privacy`.
