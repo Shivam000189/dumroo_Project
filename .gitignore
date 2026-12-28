@@ -1,0 +1,7 @@
+node_modules/
+*.csv
+*.zip
+coherent-clinical-data-csv/
+*.duckdb
+*.key
+.env

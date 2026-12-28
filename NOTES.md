@@ -1,0 +1,24 @@
+# Build Notes — Mini Clinical Data Platform
+
+## Phase 1: Setup and Data Profile
+- **What we built:**
+  - `package.json` with `@duckdb/node-api`, `tsx`, and `typescript`.
+  - `.gitignore` excluding `node_modules/`, `*.csv`, `*.zip`, `coherent-clinical-data-csv/`, `*.duckdb`, `*.key`, and `.env` so no patient data or local DB files ever enter git.
+  - `src/profile.ts` — loads all 4 CSVs (`patients.csv`, `conditions.csv`, `medications.csv`, `observations.csv`) into an in-memory DuckDB instance and reports row counts, exact duplicate counts, blank counts per column, date/timestamp format shapes, HbA1c (`4548-4`) units, and unknown-patient counts.
+- **Why DuckDB:** Handles ~1.9M total rows across the 4 CSVs quickly in-process with no separate database server.
+- **Why load all columns as text (`all_varchar=true`):** Prevents silent type coercion or dropped malformed values before we inspect the real data shapes.
+- **Privacy:** Prints only aggregate counts, column names, and masked format shapes (digits replaced with `9`)—never patient values or IDs.
+- **Verified Profile Results (matches PDF row counts):**
+  - `patients.csv`: 3,539 rows, 0 exact duplicates (`BIRTHDATE` & `DEATHDATE` in `YYYY-MM-DD`).
+  - `conditions.csv`: 35,874 rows, 0 exact duplicates (`START` & `STOP` in `YYYY-MM-DD`, 22,007 blank `STOP`).
+  - `medications.csv`: 371,210 rows, 0 exact duplicates (`START` & `STOP` in `YYYY-MM-DDTHH:MM:SSZ`, 11,819 blank `STOP`).
+  - `observations.csv`: 1,480,409 rows, 1,249 exact duplicates (`DATE` in `YYYY-MM-DDTHH:MM:SSZ`, 69,531 blank `ENCOUNTER`, 51,831 blank `UNITS`).
+  - HbA1c (`4548-4`): 31,234 rows, all in `%`. Unknown patients: 0.
+
+### Likely Interview Questions (Phase 1)
+1. **Why did you profile the CSVs with `all_varchar=true` instead of letting DuckDB infer types?**
+   - Auto-inference can silently coerce or fail on mixed date formats (e.g., `YYYY-MM-DD` vs `YYYY-MM-DDTHH:MM:SSZ`) or malformed values. Reading as text lets us see every format and blank before writing cleaning rules.
+2. **How do you make sure profiling doesn't leak patient data?**
+   - `src/profile.ts` only queries `COUNT(*)`, `DISTINCT`, `IS NULL / trim() = ''`, `GROUP BY` on masked date shapes (`regexp_replace(..., '[0-9]', '9', 'g')`), and `UNITS` for HbA1c. No patient names, IDs, or individual rows are printed.
+3. **Why DuckDB instead of loading everything into JS arrays or Postgres?**
+   - DuckDB runs embedded in Node.js with zero server setup and processes 1.48M+ observation rows in seconds using vectorized SQL.

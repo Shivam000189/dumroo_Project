@@ -1,0 +1,12 @@
+# AI Log — Mini Clinical Data Platform
+
+*Note: An AI coding agent (Antigravity) wrote the code and documentation under human direction and review.*
+
+## Phase 1: Setup and Data Profile
+- **What AI was used for:**
+  - Setting up `README.md`, `NOTES.md`, `AI_LOG.md`, running `npm install`, and running `src/profile.ts` against the local dataset.
+- **What AI got wrong / gaps found:**
+  - Initial `README.md` was minimal before the problem PDF was shared; updated with Phase 1 build notes.
+  - First recursive search on `D:\shivam` timed out traversing unrelated folders before finding `coherent-clinical-data-csv` inside the workspace.
+- **What I changed or rejected:**
+  - Kept all CSVs and `.duckdb` files gitignored; verified row counts match the PDF (`3,539`, `35,874`, `371,210`, `1,480,409`).
