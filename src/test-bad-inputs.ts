@@ -63,6 +63,8 @@ try {
     obsLines.push(`2021-06-01T08:00:00Z,SYNTH_${i},ENC_${i},10834-0,Globulin,3.0,g/L,numeric`);
   }
   obsLines.push(`2021-06-01T08:00:00Z,SYNTH_11,ENC_11,10834-0,Globulin,3.2,g/dL,numeric`);
+  // Blank unit on a numeric LOINC code that otherwise has a unit -> rejected as missing_unit
+  obsLines.push(`2021-06-01T08:00:00Z,SYNTH_12,ENC_12,10834-0,Globulin,3.1,,numeric`);
 
   writeFileSync(join(tmpDir, "patients.csv"), patientLines.join("\n"));
   writeFileSync(join(tmpDir, "conditions.csv"), condLines.join("\n"));
@@ -110,6 +112,7 @@ try {
       Number(rej.find((r) => r.table_name === table && r.reason === reason)?.n ?? 0);
 
     assert.equal(findRej("observations", "invalid_unit"), 1, "Wrong-unit HbA1c should be rejected");
+    assert.equal(findRej("observations", "missing_unit"), 1, "Blank unit on numeric LOINC should be rejected");
     assert.equal(findRej("conditions", "invalid_date"), 1, "Impossible date should be rejected");
     assert.equal(findRej("observations", "unknown_patient"), 1, "Unknown patient should be rejected");
     const flaggedStops = normReport.find((r) => r.rule === "flagged:invalid_stop_date")?.affected ?? 0;

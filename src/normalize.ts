@@ -302,10 +302,20 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
       AND NOT (lower(trim(o.TYPE)) = 'numeric' AND o._num_val IS NULL);
 
     INSERT INTO rejected_rows
+    SELECT 'normalize', 'observations', _row_num, 'missing_unit'
+    FROM unit_mapped_observations
+    WHERE lower(trim(TYPE)) = 'numeric'
+      AND canonical_unit IS NOT NULL
+      AND _norm_unit IS NULL;
+
+    INSERT INTO rejected_rows
     SELECT 'normalize', 'observations', _row_num, 'invalid_unit'
     FROM unit_mapped_observations
-    WHERE (trim(CODE) = '4548-4' AND _norm_unit IS DISTINCT FROM '%')
-       OR (canonical_unit IS NOT NULL AND _norm_unit IS NOT NULL AND _norm_unit <> canonical_unit);
+    WHERE NOT (lower(trim(TYPE)) = 'numeric' AND canonical_unit IS NOT NULL AND _norm_unit IS NULL)
+      AND (
+        (trim(CODE) = '4548-4' AND _norm_unit IS DISTINCT FROM '%')
+        OR (canonical_unit IS NOT NULL AND _norm_unit IS NOT NULL AND _norm_unit <> canonical_unit)
+      );
 
     CREATE OR REPLACE TABLE clean_observations AS
     SELECT
@@ -319,11 +329,28 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
       _norm_unit AS UNITS,
       lower(trim(TYPE)) AS TYPE
     FROM unit_mapped_observations
-    WHERE NOT (
-      (trim(CODE) = '4548-4' AND _norm_unit IS DISTINCT FROM '%')
-      OR (canonical_unit IS NOT NULL AND _norm_unit IS NOT NULL AND _norm_unit <> canonical_unit)
-    );
+    WHERE NOT (lower(trim(TYPE)) = 'numeric' AND canonical_unit IS NOT NULL AND _norm_unit IS NULL)
+      AND NOT (
+        (trim(CODE) = '4548-4' AND _norm_unit IS DISTINCT FROM '%')
+        OR (canonical_unit IS NOT NULL AND _norm_unit IS NOT NULL AND _norm_unit <> canonical_unit)
+      );
   `);
+
+  const missingUnitByCode = await queryAll<{ code: string; n: string }>(
+    conn,
+    `SELECT trim(o.CODE) AS code, count(*) AS n
+     FROM raw_observations o
+     JOIN rejected_rows r
+       ON r.phase = 'normalize' AND r.table_name = 'observations'
+      AND r.reason = 'missing_unit' AND r.row_num = o._row_num
+     GROUP BY 1 ORDER BY n DESC, 1`
+  );
+  if (missingUnitByCode.length > 0) {
+    console.log("  Missing unit counts by LOINC code:");
+    for (const r of missingUnitByCode) {
+      console.log(`    ${r.code}: ${r.n}`);
+    }
+  }
 
   const multiAfter = await queryAll<{ code: string }>(
     conn,
