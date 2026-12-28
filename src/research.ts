@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { openDb, queryAll } from "./db.js";
+import { closeDb, openDb, queryAll } from "./db.js";
 
 export interface ResearchResult {
   sqlCount: number;
@@ -18,7 +18,9 @@ function isAtLeast18(birthYmd: string, refYmd: string): boolean {
 }
 
 export async function runResearchQuery(dbPath = "clinical.duckdb"): Promise<ResearchResult> {
-  const { conn } = await openDb(dbPath);
+  const db = await openDb(dbPath);
+  const { conn } = db;
+  try {
 
   // Way 1: Declarative SQL in DuckDB
   const [{ cnt }] = await queryAll<{ cnt: string }>(
@@ -105,6 +107,9 @@ export async function runResearchQuery(dbPath = "clinical.duckdb"): Promise<Rese
   }
 
   return { sqlCount, tsCount, matched };
+  } finally {
+    closeDb(db);
+  }
 }
 
 if (import.meta.url === `file:///${process.argv[1].replaceAll("\\", "/")}`) {

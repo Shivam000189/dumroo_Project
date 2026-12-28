@@ -1,6 +1,6 @@
 import express from "express";
 import { parseArgs } from "node:util";
-import { openDb, queryAll, quote } from "./db.js";
+import { closeDb, openDb, queryAll, quote } from "./db.js";
 
 const MIN_COUNT = 10;
 
@@ -16,8 +16,10 @@ function suppressOrSend(res: express.Response, count: number, payload: Record<st
 }
 
 export async function createApp(dbPath = "clinical.duckdb") {
-  const { conn } = await openDb(dbPath);
+  const db = await openDb(dbPath);
+  const { conn } = db;
   const app = express();
+  app.locals.closeDb = () => closeDb(db);
 
   app.get("/health", (_req, res) => {
     res.json({ status: "ok" });

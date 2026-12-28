@@ -8,7 +8,8 @@
     "normalize": "tsx src/normalize.ts",
     "research": "tsx src/research.ts",
     "privacy": "tsx src/privacy.ts",
-    "serve": "tsx src/server.ts"
+    "serve": "tsx src/server.ts",
+    "test": "tsx src/test-bad-inputs.ts"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.2",

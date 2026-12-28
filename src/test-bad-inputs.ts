@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { closeDb, openDb, queryAll } from "./db.js";
+import { ingest } from "./ingest.js";
+import { normalize } from "./normalize.js";
+import { pseudonymize } from "./privacy.js";
+import { createApp } from "./server.js";
+
+const tmpDir = mkdtempSync(join(tmpdir(), "clinical-bad-inputs-"));
+const dbPath = join(tmpDir, "test.duckdb");
+
+try {
+  // Build 12 synthetic patients so normal cohort queries pass >= 10
+  const patientLines = [
+    "Id,BIRTHDATE,DEATHDATE,SSN,DRIVERS,PASSPORT,PREFIX,FIRST,LAST,SUFFIX,MAIDEN,MARITAL,RACE,ETHNICITY,GENDER,BIRTHPLACE,ADDRESS,CITY,STATE,COUNTY,ZIP,LAT,LON,HEALTHCARE_EXPENSES,HEALTHCARE_COVERAGE",
+  ];
+  const condLines = ["START,STOP,PATIENT,ENCOUNTER,CODE,DESCRIPTION"];
+  const medLines = [
+    "START,STOP,PATIENT,PAYER,ENCOUNTER,CODE,DESCRIPTION,BASE_COST,PAYER_COVERAGE,DISPENSES,TOTALCOST,REASONCODE,REASONDESCRIPTION",
+  ];
+  const obsLines = ["DATE,PATIENT,ENCOUNTER,CODE,DESCRIPTION,VALUE,UNITS,TYPE"];
+
+  for (let i = 1; i <= 12; i++) {
+    const pid = `SYNTH_${i}`;
+    patientLines.push(
+      `${pid},1980-01-01,,999-00-000${i},,,Mr.,Test${i},User${i},,,S,white,nonhispanic,M,City,123 St,City,MA,County,01001,42.0,-71.0,100,50`
+    );
+    condLines.push(`2020-01-01,,${pid},ENC_${i},44054006,Diabetes`);
+    medLines.push(
+      `2021-01-01T08:00:00Z,,${pid},PAY_${i},ENC_${i},860975,Metformin hydrochloride 500 MG Oral Tablet,10,5,1,10,44054006,Diabetes`
+    );
+    obsLines.push(
+      `2021-06-01T08:00:00Z,${pid},ENC_${i},4548-4,Hemoglobin A1c,6.5,%,numeric`
+    );
+  }
+
+  // Bad Input 1: Lab result in the wrong unit (HbA1c in mmol/mol instead of %)
+  obsLines.push(`2021-06-01T08:00:00Z,SYNTH_1,ENC_1,4548-4,Hemoglobin A1c,48,mmol/mol,numeric`);
+
+  // Bad Input 2: Impossible date (2021-02-30)
+  condLines.push(`2021-02-30,,SYNTH_2,ENC_2,44054006,Diabetes`);
+
+  // Bad Input 3: Record for an unknown patient
+  obsLines.push(`2021-06-01T08:00:00Z,UNKNOWN_PAT_999,ENC_X,4548-4,Hemoglobin A1c,7.2,%,numeric`);
+
+  // Rare condition affecting only 1 patient (for Bad Input 4: singling-out query)
+  condLines.push(`2022-01-01,,SYNTH_1,ENC_1,RARE_001,Rare Condition`);
+
+  writeFileSync(join(tmpDir, "patients.csv"), patientLines.join("\n"));
+  writeFileSync(join(tmpDir, "conditions.csv"), condLines.join("\n"));
+  writeFileSync(join(tmpDir, "medications.csv"), medLines.join("\n"));
+  writeFileSync(join(tmpDir, "observations.csv"), obsLines.join("\n"));
+
+  await ingest(tmpDir, dbPath);
+  await normalize(dbPath);
+  await pseudonymize(dbPath);
+
+  const db = await openDb(dbPath);
+  try {
+    const rej = await queryAll<{ table_name: string; reason: string; n: string }>(
+      db.conn,
+      `SELECT table_name, reason, count(*) AS n FROM rejected_rows GROUP BY 1, 2`
+    );
+    const findRej = (table: string, reason: string) =>
+      Number(rej.find((r) => r.table_name === table && r.reason === reason)?.n ?? 0);
+
+    assert.equal(findRej("observations", "invalid_unit"), 1, "Wrong-unit HbA1c should be rejected");
+    assert.equal(findRej("conditions", "invalid_date"), 1, "Impossible date should be rejected");
+    assert.equal(findRej("observations", "unknown_patient"), 1, "Unknown patient should be rejected");
+  } finally {
+    closeDb(db);
+  }
+
+  // Bad Input 4: Query built to single out one patient (count = 1 < 10 -> HTTP 403)
+  const app = await createApp(dbPath);
+  const server = app.listen(0);
+  try {
+    const { port } = server.address() as { port: number };
+    const rareRes = await fetch(`http://localhost:${port}/api/count/condition?code=RARE_001`);
+    assert.equal(rareRes.status, 403, "Single-patient query must be refused with 403");
+    const rareBody = (await rareRes.json()) as { suppressed?: boolean };
+    assert.equal(rareBody.suppressed, true);
+
+    const okRes = await fetch(`http://localhost:${port}/api/count/condition?code=44054006`);
+    assert.equal(okRes.status, 200, "Cohort >= 10 should succeed");
+    const okBody = (await okRes.json()) as { count: number };
+    assert.equal(okBody.count, 12);
+  } finally {
+    server.close();
+    app.locals.closeDb();
+  }
+
+  console.log("=== Phase 7: Bad-Input Tests Passed (4/4) ===");
+  console.log("  1. Lab result in wrong unit (mmol/mol) -> rejected (invalid_unit)");
+  console.log("  2. Impossible date (2021-02-30)        -> rejected (invalid_date)");
+  console.log("  3. Unknown patient (UNKNOWN_PAT_999)   -> rejected (unknown_patient)");
+  console.log("  4. Single-patient query (count=1 < 10) -> refused  (HTTP 403)");
+} finally {
+  rmSync(tmpDir, { recursive: true, force: true });
+}

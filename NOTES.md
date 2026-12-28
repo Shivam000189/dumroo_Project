@@ -80,3 +80,16 @@
 ### Likely Interview Questions (Phase 6)
 1. **Why isn't `count >= 10` alone enough to protect privacy?**
    - An attacker can run `count(diabetes)` = 382 and `count(diabetes AND NOT born_on_1980-05-03)` = 381, then subtract to learn that 1 diabetic patient was born on that date. That's why differencing detection and/or noise/rounding are needed.
+
+## Phase 7: Bad-Input Tests
+- **What we built (`src/test-bad-inputs.ts`):**
+  - Self-contained synthetic test suite (`npm test`) that creates a temporary CSV folder & DuckDB database, runs `ingest -> normalize -> pseudonymize -> createApp`, and verifies 4 bad-input cases:
+    1. HbA1c in wrong unit (`mmol/mol`) -> rejected as `invalid_unit`.
+    2. Impossible date (`2021-02-30`) -> rejected as `invalid_date`.
+    3. Record for unknown patient (`UNKNOWN_PAT_999`) -> rejected as `unknown_patient`.
+    4. Query singling out 1 patient (`RARE_001`) -> refused with HTTP `403`.
+- **Why:** Proves the pipeline rejects bad data into `rejected_rows` and enforces privacy thresholds without touching real/Coherent data.
+
+### Likely Interview Questions (Phase 7)
+1. **Why did you use synthetic temp CSVs in `npm test` instead of editing the real dataset?**
+   - Keeps the test deterministic, fast (~2s), self-cleaning, and free of any real/Coherent patient records in the repo.

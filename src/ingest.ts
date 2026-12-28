@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { openDb, queryAll, quote } from "./db.js";
+import { closeDb, openDb, queryAll, quote } from "./db.js";
 
 const TABLES = ["patients", "conditions", "medications", "observations"] as const;
 
@@ -16,7 +16,9 @@ const REQUIRED_FIELDS: Record<TableName, string[]> = {
 
 export async function ingest(dataFolder: string, dbPath = "clinical.duckdb") {
   const folder = resolve(dataFolder);
-  const { conn } = await openDb(dbPath);
+  const db = await openDb(dbPath);
+  const { conn } = db;
+  try {
 
   await conn.run(`
     CREATE OR REPLACE TABLE rejected_rows (
@@ -76,6 +78,9 @@ export async function ingest(dataFolder: string, dbPath = "clinical.duckdb") {
   }
 
   return summary;
+  } finally {
+    closeDb(db);
+  }
 }
 
 if (import.meta.url === `file:///${process.argv[1].replaceAll("\\", "/")}`) {

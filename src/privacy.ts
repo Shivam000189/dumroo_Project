@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { openDb, queryAll, quote } from "./db.js";
+import { closeDb, openDb, queryAll, quote } from "./db.js";
 
 const FORBIDDEN_COLUMNS = new Set([
   "id",
@@ -25,7 +25,9 @@ const FORBIDDEN_COLUMNS = new Set([
 ]);
 
 export async function pseudonymize(dbPath = "clinical.duckdb") {
-  const { conn } = await openDb(dbPath);
+  const db = await openDb(dbPath);
+  const { conn } = db;
+  try {
   const salt = process.env.PSEUDONYM_SALT ?? "mini-clinical-platform-v1";
   const pseudoExpr = (col: string) =>
     `'P_' || substr(sha256(concat(${quote(salt)}, ':', ${col})), 1, 16)`;
@@ -102,6 +104,9 @@ export async function pseudonymize(dbPath = "clinical.duckdb") {
     patients: Number(pseudoPatients),
     saltSource: process.env.PSEUDONYM_SALT ? "env:PSEUDONYM_SALT" : "default-v1",
   };
+  } finally {
+    closeDb(db);
+  }
 }
 
 if (import.meta.url === `file:///${process.argv[1].replaceAll("\\", "/")}`) {

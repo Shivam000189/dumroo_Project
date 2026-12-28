@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { openDb, queryAll } from "./db.js";
+import { closeDb, openDb, queryAll } from "./db.js";
 
 export interface RuleReport {
   rule: string;
@@ -26,7 +26,9 @@ const GENERIC_DRUG_SQL = `
 `;
 
 export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[]> {
-  const { conn } = await openDb(dbPath);
+  const db = await openDb(dbPath);
+  const { conn } = db;
+  try {
   const report: RuleReport[] = [];
 
   await conn.run(`DELETE FROM rejected_rows WHERE phase = 'normalize';`);
@@ -296,6 +298,9 @@ export async function normalize(dbPath = "clinical.duckdb"): Promise<RuleReport[
   report.push({ rule: "generic_drug_name", table: "medications", affected: Number(genericChanged) });
 
   return report;
+  } finally {
+    closeDb(db);
+  }
 }
 
 if (import.meta.url === `file:///${process.argv[1].replaceAll("\\", "/")}`) {

@@ -50,3 +50,11 @@
   - None; browser and accessibility checks (headings, labels, 44px tap targets, focus states, contrast) all passed.
 - **What I changed or rejected:**
   - Kept the API strictly read-only aggregate counts (no record-level endpoints).
+
+## Phase 7: Bad-Input Tests
+- **What AI was used for:**
+  - Writing `src/test-bad-inputs.ts` covering wrong unit, impossible date, unknown patient, and single-patient query refusal.
+- **What AI got wrong / gaps found:**
+  - Initial `npm test` failed on Windows with a DuckDB file-lock error (`Cannot open file ... used by another process`) because `openDb()` did not close `DuckDBConnection` and `DuckDBInstance` between sequential pipeline steps.
+- **What I changed or rejected:**
+  - Added `closeDb()` (`conn.closeSync(); instance.closeSync()`) in `src/db.ts` and `finally` blocks across all modules, then re-ran `npm test` until all 4 cases passed.
