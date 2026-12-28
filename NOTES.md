@@ -11,7 +11,7 @@
 - **What:** `src/normalize.ts` standardizes dates to `YYYY-MM-DD`, simplifies `medications.DESCRIPTION` to `GENERIC_NAME` (`327,499` rows), deduplicates `1,249` exact repeats in `observations`, keeps `70` `medications` rows with valid `START` and `STOP < START` by setting `STOP_DATE = NULL` and `STOP_DATE_INVALID = TRUE` (`0` of those 70 are metformin; research answer is `66` with or without them), requires `%` for HbA1c (`4548-4`), normalizes `[iU]/L` -> `U/L` (`30` rows), and keeps other valid less-common units (`33914-3` `mL/min`: `14,640`; `10834-0` `g/dL`: `10`).
 
 ## Phase 4: Research Query (Two Independent Ways)
-- **What:** `src/research.ts` computes the cohort count via DuckDB SQL and via an independent TypeScript `Map`/`Set` pass using exact calendar `(year, month, day)` age-18 comparison. Both return `66` (`Match: true`).
+- **What:** `src/research.ts` computes the cohort count via DuckDB SQL on `clean_*` tables and via an independent streaming raw CSV reader (`node:fs` + `readline`) in TypeScript that shares no ingestion/cleaning code with the SQL path. Both return `66` (`Match: true`) on `coherent-clinical-data-csv` (0 difference because all metformin, diabetes, and `%` HbA1c rows in the dataset pass ingestion/normalization cleanly).
 
 ## Phase 5 & 8: Privacy, Key File & Date Shifting
 - **What:** `src/privacy.ts` generates a random 32-byte hex salt into a gitignored `.key` file (`<dbPath>.key`) on first run and reuses it (unless `PSEUDONYM_SALT` is set). Uses it for both `patient_id` (`P_<16-hex>`) and per-patient `shift_days` (`[-180, +180]`), after computing `is_adult_at_first_metformin`. Drops all direct/indirect identifiers and `ENCOUNTER`/`PAYER`.

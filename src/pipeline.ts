@@ -33,9 +33,9 @@ for (const r of normReport) {
   console.log(`  [${r.table}] ${r.rule}: ${r.affected} rows`);
 }
 
-console.log("\n3/4 Computing research answer (SQL vs TS)...");
-const research = await runResearchQuery(dbPath);
-console.log(`  SQL=${research.sqlCount}, TS=${research.tsCount}, Match=${research.matched}`);
+console.log("\n3/4 Computing research answer (SQL vs Raw CSV)...");
+const research = await runResearchQuery(dbPath, values.data);
+console.log(`  SQL=${research.sqlCount}, RawCSV=${research.csvCount}, Match=${research.matched}`);
 
 console.log("\n4/4 Pseudonymizing & shifting dates...");
 const priv = await pseudonymize(dbPath);
